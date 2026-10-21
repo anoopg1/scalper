@@ -1,0 +1,6 @@
+# Pinned. kiteconnect 5.2.2 supports `market_protection` on place_order/modify_order
+# (-1 = automatic, or 0 < pct <= 100). Do not bump without re-checking that.
+kiteconnect==5.2.2
+fastapi==0.158.1
+uvicorn[standard]==0.54.0
+python-dotenv==1.2.4

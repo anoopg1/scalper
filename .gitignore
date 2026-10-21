@@ -1,0 +1,19 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# runtime data
+data/
+logs/
+*.sqlite3
+*.db
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# os
+.DS_Store

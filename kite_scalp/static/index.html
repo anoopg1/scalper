@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kite-scalp</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d2330; }
+  #mode { padding: 8px 16px; font-weight: 700; letter-spacing: .04em; }
+  #mode.dry { background: #2d6cdf; color: #fff; }
+  #mode.live { background: #c62828; color: #fff; }
+  main { padding: 16px; }
+  code { background: #e8eaee; padding: 1px 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="mode">Loading…</div>
+<main>
+  <p>Stage 1 skeleton. Pages arrive in later stages.</p>
+  <pre id="health"></pre>
+</main>
+<script>
+fetch("/api/health").then(r => r.json()).then(h => {
+  const m = document.getElementById("mode");
+  m.textContent = h.dry_run ? "DRY RUN — orders are simulated" : "LIVE — real orders";
+  m.className = h.dry_run ? "dry" : "live";
+  document.getElementById("health").textContent = JSON.stringify(h, null, 2);
+});
+</script>
+</body>
+</html>
