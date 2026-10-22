@@ -16,6 +16,8 @@ fills. Behaviour, including decisions approved on 2026-10-22:
   the filled part stay.
 * A leg that is rejected, or cancelled by someone other than this program,
   is never re-placed automatically; the trade is flagged UNPROTECTED.
+* While halted (kill switch / auto square-off) the engine places and modifies
+  nothing on its own and refuses new entries.
 
 Order updates arrive from the broker (WebSocket or simulator) and from a
 polling backup. Handling is idempotent: filled quantity never goes down and
@@ -40,9 +42,9 @@ from .pricing import Side, exit_prices
 
 log = logging.getLogger(__name__)
 
-ENTRY, TARGET, STOPLOSS = "ENTRY", "TARGET", "STOPLOSS"
+ENTRY, TARGET, STOPLOSS, EXIT = "ENTRY", "TARGET", "STOPLOSS", "EXIT"
 LEG_ROLES = (TARGET, STOPLOSS)
-TAG_LETTER = {ENTRY: "E", TARGET: "T", STOPLOSS: "S"}
+TAG_LETTER = {ENTRY: "E", TARGET: "T", STOPLOSS: "S", EXIT: "X"}
 
 # Flags that stop the program from placing or changing any order for a trade.
 BLOCKING_FLAGS = frozenset({"OVER_CLOSED", "MISMATCH"})
@@ -80,12 +82,15 @@ class TradeEngine:
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._unmatched: dict[str, dict[str, Any]] = {}  # updates that beat place_order's reply
         self._tasks: set[asyncio.Task[None]] = set()
+        self.halted: str | None = None  # reason, while kill switch / square-off is in force
         broker.on_update = self.on_order_update
 
     # ================================================================ commands
 
     async def place_entry(self, ev: dict[str, Any]) -> int:
         """Place the limit entry for a validated Event row. Returns the trade id."""
+        if self.halted:
+            raise EngineError(f"New entries are blocked: {self.halted}", 409)
         now = self.now().isoformat()
         cur = self.conn.execute(
             "INSERT INTO trades(instrument_token, exchange, tradingsymbol, side, limit_price, quantity,"
@@ -154,13 +159,23 @@ class TradeEngine:
                 self._unmatched[order_id] = data
             return
         trade_id = row["trade_id"]
+        if trade_id is None:  # square-off exit for a position this app did not open
+            if self._apply(order_id, data)[0]:
+                self.notify()
+            return
         async with self._locks[trade_id]:
             changed, filled_more = self._apply(order_id, data)
             if not changed:
                 return
             row = self._order(order_id)
             try:
-                if row["role"] == ENTRY:
+                if row["role"] == EXIT:
+                    if row["status"] == "REJECTED":
+                        self.audit("EXIT_REJECTED", f"Exit rejected: {row['status_message'] or 'no reason'}",
+                                   trade_id, order_id, level=logging.ERROR)
+                elif self.halted:
+                    pass  # no automatic orders while halted
+                elif row["role"] == ENTRY:
                     await self._sync_protection(trade_id)
                 elif filled_more:
                     await self._after_leg_fill(trade_id)
@@ -217,7 +232,7 @@ class TradeEngine:
     async def _sync_protection(self, trade_id: int) -> None:
         """Make the live legs match the open quantity."""
         t = self._trade(trade_id)
-        if t["flag"] in BLOCKING_FLAGS:
+        if t["flag"] in BLOCKING_FLAGS or self.halted:
             return
         q = self._quantities(trade_id)
         legs = [r for r in self._orders(trade_id) if r["role"] in LEG_ROLES]
@@ -336,13 +351,40 @@ class TradeEngine:
         filled = entry["filled_quantity"] if entry else 0
         avg = _dec(entry["average_price"]) if entry else Decimal(0)
         sign = 1 if t["side"] == Side.LONG.value else -1
+        exit_side = "SELL" if sign == 1 else "BUY"
         exited = 0
         realized = Decimal(0)
         for r in rows:
-            if r["role"] in LEG_ROLES and r["filled_quantity"]:
-                exited += r["filled_quantity"]
-                realized += sign * (_dec(r["average_price"]) - avg) * r["filled_quantity"]
+            if r["role"] != ENTRY and r["filled_quantity"]:
+                # Legs always reduce the position. A square-off EXIT can go either way
+                # (e.g. buying back an over-closed long), so count it by direction.
+                qty = r["filled_quantity"] if r["transaction_type"] == exit_side else -r["filled_quantity"]
+                exited += qty
+                realized += sign * (_dec(r["average_price"]) - avg) * qty
         return Quantities(filled, avg, exited, realized)
+
+    def open_by_instrument(self) -> dict[tuple[str, str], list[tuple[int, int]]]:
+        """Signed open quantity of every app trade with a position, per (exchange, symbol)."""
+        out: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+        for t in self.conn.execute("SELECT id, side, exchange, tradingsymbol FROM trades WHERE dry_run = ?",
+                                   (int(self.broker.dry_run),)):
+            q = self._quantities(t["id"]).open
+            if q:
+                sign = 1 if t["side"] == Side.LONG.value else -1
+                out[(t["exchange"], t["tradingsymbol"])].append((t["id"], sign * q))
+        return out
+
+    def record_exit(self, order_id: str, trade_id: int | None, txn: str, quantity: int,
+                    instrument: dict[str, Any]) -> None:
+        """Track a square-off market exit so its fills update the trade."""
+        self._insert_order(order_id, trade_id, EXIT, txn, "MARKET", quantity, None, None, instrument)
+        self._replay_unmatched(order_id)
+
+    def mark_cancel_requested(self, order_id: str) -> None:
+        self.conn.execute("UPDATE orders SET cancel_requested = 1 WHERE order_id = ?", (order_id,))
+
+    def refresh(self, trade_id: int) -> None:
+        self._refresh_trade(trade_id)
 
     def _expected_net(self, exchange: str, tradingsymbol: str) -> int:
         net = 0
@@ -391,8 +433,9 @@ class TradeEngine:
 
     # ================================================================ db helpers
 
-    def _tag(self, trade_id: int, role: str) -> str:
-        return f"ks{trade_id}{TAG_LETTER[role]}"  # Kite tags: max 20 alphanumeric chars
+    def _tag(self, trade_id: int | None, role: str) -> str:
+        # Kite tags: max 20 alphanumeric chars. Exits for positions not opened here: "ksX".
+        return f"ks{trade_id if trade_id is not None else ''}{TAG_LETTER[role]}"
 
     def _insert_order(self, order_id: str, trade_id: int, role: str, txn: str, order_type: str,
                       quantity: int, price: Decimal | None, trigger: Decimal | None, src: Any) -> None:

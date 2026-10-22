@@ -167,6 +167,7 @@
 
   /* ---------------------------------------------------------- event & positions pages */
   .page { overflow: auto; flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .page > * { flex: none; }  /* panels keep their height; the page scrolls */
   .split { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 900px), 1fr)); align-items: start; }
   .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; overflow: hidden; }
   .box-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
@@ -202,6 +203,17 @@
   .log .k { font-weight: 600; } .log .k.bad { color: var(--down); }
   .warn-row td:first-child { box-shadow: inset 3px 0 0 var(--down); }
   nav .n { font-size: 11px; background: var(--hover); color: var(--muted); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+
+  .kill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+          border: 1px solid var(--down); background: var(--down); color: #fff; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
+  .kill:hover { filter: brightness(1.1); }
+  .kill:disabled { opacity: .6; cursor: progress; }
+  #halt-banner { background: color-mix(in srgb, var(--down) 12%, var(--panel)); }
+  #halt-banner.info { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
+  .run-status { font-weight: 700; }
+  .run-status.DONE { color: var(--up); } .run-status.INCOMPLETE, .run-status.FAILED { color: var(--down); } .run-status.RUNNING { color: var(--warn); }
+  .act-ok { color: var(--up); } .act-bad { color: var(--down); }
+  .danger-btn { background: var(--down); border-color: var(--down); color: #fff; font-weight: 600; }
 
   /* ---------------------------------------------------------- modal */
   dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--fg);
@@ -292,6 +304,7 @@
     <span class="chip" id="c-ws"><span class="dot"></span><span class="lbl">Ticker</span></span>
     <span class="chip" id="c-ui"><span class="dot"></span><span class="lbl">Live</span></span>
     <span class="user" id="user"></span>
+    <button class="kill" id="kill-btn" onclick="openKill()" title="Cancel all open MIS orders and exit all MIS positions at market">Kill switch</button>
     <button class="icon-btn" title="Toggle light / dark" onclick="toggleTheme()"><svg class="i"><use href="#i-moon"/></svg></button>
   </div>
 </header>
@@ -304,6 +317,8 @@
   <button class="btn" onclick="pasteLogin()">Submit</button>
 </div>
 <div class="banner" id="err-banner"></div>
+<div class="banner" id="halt-banner"><strong id="halt-text"></strong><span class="spacer"></span>
+  <button class="btn" id="resume-btn" onclick="resumeTrading()">Resume trading</button></div>
 
 <main>
   <!-- ======================================================== Watchlist -->
@@ -337,6 +352,10 @@
 
   <div class="view" id="v-positions">
     <div class="page">
+      <div class="box" id="box-run" hidden><div class="box-head"><h2 id="run-title">Square-off</h2><span class="run-status" id="run-status"></span>
+        <span class="spacer"></span><span class="muted" id="run-time" style="font-size:12px"></span></div>
+        <div class="muted" id="run-msg" style="padding:8px 16px 0;font-size:13px"></div>
+        <div class="table-wrap" id="run-actions"></div></div>
       <div class="box"><div class="box-head"><h2>Pending</h2><span class="count" id="c-pending"></span></div><div class="table-wrap" id="pos-pending"></div></div>
       <div class="box"><div class="box-head"><h2>Executed</h2><span class="count" id="c-exec"></span><span class="spacer"></span><span class="muted" id="pnl-total" style="font-size:13px"></span></div><div class="table-wrap" id="pos-exec"></div></div>
       <div class="box" id="box-done" hidden><div class="box-head"><h2>Cancelled &amp; rejected</h2><span class="count" id="c-done"></span></div><div class="table-wrap" id="pos-done"></div></div>
@@ -380,6 +399,23 @@
   </div>
 </main>
 <div id="toasts"></div>
+
+<dialog id="kill-dialog">
+  <div class="dlg-head"><h2>Kill switch</h2></div>
+  <div class="dlg-body">
+    <p style="margin:0">This will immediately:</p>
+    <ul style="margin:0;padding-left:20px;line-height:1.6">
+      <li>cancel <strong>every open MIS order</strong> in the account (entries, stop-losses, targets, manual orders)</li>
+      <li>exit <strong>every open MIS position</strong> at market (with market protection)</li>
+      <li>block new entries until you click <strong>Resume trading</strong></li>
+    </ul>
+    <p class="muted" style="margin:0;font-size:13px" id="kill-mode"></p>
+  </div>
+  <div class="dlg-foot">
+    <button class="btn" onclick="document.getElementById('kill-dialog').close()">Cancel</button>
+    <button class="btn danger-btn" id="kill-confirm" onclick="runKill()">Confirm: cancel all and exit</button>
+  </div>
+</dialog>
 
 <dialog id="ev-dialog">
   <form method="dialog" onsubmit="return false">
@@ -945,7 +981,7 @@ async function reloadTrading() {
   clearTimeout(reloadTrading.t);
   reloadTrading.t = setTimeout(async () => {
     try { [events, trades] = await Promise.all([api("/api/events"), api("/api/trades")]); } catch (e) { return; }
-    renderEvents(); renderPositions(); loadActivity();
+    renderEvents(); renderPositions(); loadActivity(); loadRun();
   }, 60);
 }
 
@@ -961,7 +997,7 @@ function renderEvents() {
       el("tbody", {}, rows.map(ev => {
         const m = margins[ev.id];
         const marginCell = el("td", { class: "num", id: `m-${ev.id}` }, m ? marginText(m) : "…");
-        const blocked = !!ev.problem || (m && m.sufficient === false);
+        const blocked = !!ev.problem || (m && m.sufficient === false) || !!entryBlock;
         return el("tr", {},
           el("td", {}, el("div", { class: "sym" }, ev.tradingsymbol, el("span", { class: "ex" }, ev.exchange)),
             el("div", { class: "co" }, ev.sizing_mode === "AUTO" ? `Auto · ₹${fmt(Number(ev.capital))} capital` : "Manual qty")),
@@ -974,7 +1010,7 @@ function renderEvents() {
           el("td", { class: "num" }, el("div", { class: "two" }, `${fmt(Number(ev.sl_trigger))} / ${fmt(Number(ev.sl_limit))}`, el("small", {}, `−${ev.sl_pct}% · trigger / limit`))),
           el("td", { class: "acts" }, el("span", { style: "display:inline-flex;gap:4px;align-items:center" },
             el("button", { class: "btn sm " + (side === "LONG" ? "buy" : "sell"), disabled: blocked,
-              title: ev.problem || (m && m.sufficient === false ? "Insufficient margin" : `Place MIS limit ${side === "LONG" ? "buy" : "sell"} at ${ev.limit_price}`),
+              title: entryBlock ? `Entries blocked: ${entryBlock}` : ev.problem || (m && m.sufficient === false ? "Insufficient margin" : `Place MIS limit ${side === "LONG" ? "buy" : "sell"} at ${ev.limit_price}`),
               onclick: e => placeEvent(ev, e.currentTarget) }, side === "LONG" ? "Buy" : "Sell"),
             el("button", { class: "icon-btn", title: "Modify limit, target %, stop-loss %", onclick: () => openModifyForm(ev) }, icon("edit")),
             el("button", { class: "icon-btn", title: "Remove this row (cancels nothing)", onclick: () => removeEvent(ev) }, icon("x")))));
@@ -1132,6 +1168,54 @@ async function loadActivity() {
   if (!rows.length) $("activity").replaceChildren(el("div", { class: "muted", style: "display:block" }, "Nothing yet today."));
 }
 
+// ------------------------------------------------------------ kill switch & square-off
+
+let entryBlock = null;
+
+function openKill() {
+  $("kill-mode").textContent = statusMode === "DRY_RUN" ? "DRY RUN: orders are simulated; nothing is sent to the exchange." : "LIVE: real orders will be cancelled and placed.";
+  $("kill-dialog").showModal();
+  $("kill-confirm").focus();
+}
+
+async function runKill() {
+  $("kill-dialog").close();
+  $("kill-btn").disabled = true; $("kill-btn").textContent = "Running…";
+  location.hash = "#positions";
+  try {
+    const r = await send("POST", "/api/kill");
+    toast(`Kill switch ${r.status.toLowerCase()}: ${r.message}`, r.status !== "DONE");
+  } catch (e) { fail(e); }
+  $("kill-btn").disabled = false; $("kill-btn").textContent = "Kill switch";
+  refreshStatus(); reloadTrading();
+}
+
+async function resumeTrading() {
+  if (!confirm("Resume trading? New entries will be allowed again.")) return;
+  try { await send("POST", "/api/resume"); toast("Trading resumed"); } catch (e) { fail(e); }
+  refreshStatus(); reloadTrading();
+}
+
+async function loadRun() {
+  let runs = [];
+  try { runs = await api("/api/squareoff/runs?limit=1"); } catch (e) { return; }
+  const r = runs[0];
+  const today = new Date().toDateString();
+  $("box-run").hidden = !r || new Date(r.started_at).toDateString() !== today;
+  if (!r) return;
+  $("run-title").textContent = r.kind === "KILL" ? "Kill switch" : "Auto square-off";
+  $("run-status").textContent = r.status.toLowerCase(); $("run-status").className = "run-status " + r.status;
+  $("run-time").textContent = new Date(r.started_at).toLocaleTimeString("en-IN") + (r.finished_at ? ` – ${new Date(r.finished_at).toLocaleTimeString("en-IN")}` : "");
+  $("run-msg").textContent = r.message || (r.status === "RUNNING" ? "Cancelling orders and exiting positions…" : "");
+  const ok = st => ["cancelled", "filled", "filled before cancel", "cancel sent", "exit sent"].includes(st);
+  $("run-actions").replaceChildren(r.actions.length ? el("table", { class: "q" },
+    el("thead", {}, el("tr", {}, ...["Action", "Instrument", "Order", "Status"].map(h => el("th", { class: "nosort" }, h)))),
+    el("tbody", {}, r.actions.map(a => el("tr", {},
+      el("td", {}, a.detail), el("td", {}, a.symbol), el("td", { class: "muted" }, a.order_id || "—"),
+      el("td", { class: ok(a.status) ? "act-ok" : "act-bad" }, a.status)))))
+    : el("div", { class: "empty" }, r.status === "RUNNING" ? "Working…" : "Nothing to cancel or exit."));
+}
+
 // ------------------------------------------------------------ diagnostics
 
 async function show(url, outId) {
@@ -1205,6 +1289,16 @@ async function refreshStatus() {
   setChip("c-ws", w.connected ? true : s.login_needed ? null : w.gave_up ? false : "warn",
     w.connected ? `Ticker connected · ${w.subscribed} instruments` + (w.last_tick_at ? ` · last tick ${new Date(w.last_tick_at).toLocaleTimeString("en-IN")}` : "")
     : s.login_needed ? "Ticker: waiting for login" : w.gave_up ? "Ticker gave up reconnecting" : "Ticker connecting…" + (w.last_error ? ` (${w.last_error})` : ""));
+
+  const tr = s.trading;
+  const wasBlocked = entryBlock;
+  entryBlock = tr.entry_block;
+  const hb = $("halt-banner");
+  hb.classList.toggle("show", !!entryBlock);
+  hb.classList.toggle("info", !!entryBlock && !(tr.halt && tr.halt.kind === "KILL"));
+  $("halt-text").textContent = entryBlock ? `New entries blocked: ${entryBlock}` : "";
+  $("resume-btn").hidden = !(tr.halt && tr.halt.kind === "KILL") || tr.running;
+  if (wasBlocked !== entryBlock) renderEvents();
 
   const c = s.instruments.counts;
   $("diag-status").replaceChildren(...[

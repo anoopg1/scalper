@@ -171,6 +171,24 @@ MIGRATIONS: list[str] = [
         data      TEXT NOT NULL
     );
     """,
+    # 4: kill switch / auto square-off
+    """
+    -- Small persistent flags, e.g. the trading halt and the last auto square-off date.
+    CREATE TABLE app_state (
+        key    TEXT PRIMARY KEY,
+        value  TEXT NOT NULL
+    );
+
+    CREATE TABLE squareoff_runs (
+        id           INTEGER PRIMARY KEY,
+        kind         TEXT NOT NULL CHECK (kind IN ('KILL', 'AUTO')),
+        started_at   TEXT NOT NULL,
+        finished_at  TEXT,
+        status       TEXT NOT NULL,          -- RUNNING, DONE, INCOMPLETE, FAILED
+        actions      TEXT NOT NULL,          -- JSON list of per-order actions and their status
+        message      TEXT
+    );
+    """,
 ]
 
 

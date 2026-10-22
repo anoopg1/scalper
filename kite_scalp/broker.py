@@ -28,7 +28,10 @@ VARIETY = "regular"
 ORDER_LIMIT = (9, 1.0)  # Kite allows 10 order requests per second per account
 
 TERMINAL = frozenset({"COMPLETE", "CANCELLED", "REJECTED"})
-ORDER_TYPES = frozenset({"LIMIT", "SL"})  # MARKET (with market protection) arrives with square-off
+ORDER_TYPES = frozenset({"LIMIT", "SL", "MARKET"})
+# Market orders always carry market protection. -1 = automatic, per exchange guidelines
+# (approved 2026-10-22). Market orders are used only by kill switch and auto square-off.
+MARKET_PROTECTION = -1
 
 
 class BrokerError(Exception):
@@ -66,7 +69,7 @@ class DryRunBroker:
     async def place_order(self, *, exchange: str, tradingsymbol: str, instrument_token: int,
                           transaction_type: str, quantity: int, order_type: str,
                           price: Decimal | None = None, trigger_price: Decimal | None = None,
-                          tag: str | None = None) -> str:
+                          tag: str | None = None, market_protection: int | None = None) -> str:
         await self.limiter.acquire()
         if transaction_type not in ("BUY", "SELL"):
             raise BrokerError(f"bad transaction_type {transaction_type!r}")
@@ -74,7 +77,10 @@ class DryRunBroker:
             raise BrokerError(f"order_type {order_type!r} not supported")
         if quantity <= 0:
             raise BrokerError("quantity must be > 0")
-        if price is None or (order_type == "SL" and trigger_price is None):
+        if order_type == "MARKET":
+            if market_protection is None:
+                raise BrokerError("market orders must carry market_protection")
+        elif price is None or (order_type == "SL" and trigger_price is None):
             raise BrokerError("LIMIT needs price; SL needs price and trigger_price")
         self._seq += 1
         order_id = f"SIM{self.now():%y%m%d}{self._seq:05d}"
@@ -83,18 +89,26 @@ class DryRunBroker:
             "instrument_token": instrument_token, "transaction_type": transaction_type,
             "order_type": order_type, "product": PRODUCT, "variety": VARIETY,
             "quantity": quantity, "filled_quantity": 0, "pending_quantity": quantity,
-            "price": str(price), "trigger_price": str(trigger_price) if trigger_price is not None else None,
+            "price": str(price) if price is not None else "0",
+            "trigger_price": str(trigger_price) if trigger_price is not None else None,
+            "market_protection": market_protection,
             "average_price": "0", "status": "TRIGGER PENDING" if order_type == "SL" else "OPEN",
             "status_message": None, "tag": tag, "order_timestamp": self.now().isoformat(),
             "triggered": False,
         }
         log.info("DRY_RUN place_order %s", {k: order[k] for k in (
             "order_id", "exchange", "tradingsymbol", "transaction_type", "order_type", "quantity",
-            "price", "trigger_price", "product", "tag")})
+            "price", "trigger_price", "market_protection", "product", "tag")})
         self._orders[order_id] = order
         self._save(order)
         self._emit(order)
-        if instrument_token in self._ltp:
+        if order_type == "MARKET":
+            last = self._last_price(instrument_token, exchange, tradingsymbol)
+            if last is not None:
+                self.sim_fill(order_id, quantity, last)
+            else:
+                log.warning("DRY_RUN market order %s left open: no price known for %s", order_id, tradingsymbol)
+        elif instrument_token in self._ltp:
             self._match(order, self._ltp[instrument_token], at_place=True)
         return order_id
 
@@ -173,7 +187,18 @@ class DryRunBroker:
                 if order["instrument_token"] == token and not is_terminal(order["status"]):
                     self._match(order, price, at_place=False)
 
+    def _last_price(self, token: int, exchange: str, tradingsymbol: str) -> Decimal | None:
+        """Last tick, else the most recent simulated fill price for the instrument."""
+        if token in self._ltp:
+            return self._ltp[token]
+        fills = [o for o in self._orders.values() if o["filled_quantity"]
+                 and (o["exchange"], o["tradingsymbol"]) == (exchange, tradingsymbol)]
+        return Decimal(fills[-1]["average_price"]) if fills else None
+
     def _match(self, order: dict[str, Any], ltp: Decimal, at_place: bool) -> None:
+        if order["order_type"] == "MARKET":
+            self.sim_fill(order["order_id"], order["quantity"] - order["filled_quantity"], ltp)
+            return
         buy = order["transaction_type"] == "BUY"
         limit = Decimal(order["price"])
         if order["order_type"] == "SL" and not order["triggered"]:

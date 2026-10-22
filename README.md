@@ -3,8 +3,8 @@
 Manual intraday scalping UI for NSE equities and index F&O on Zerodha Kite Connect.
 Entries happen only when you click Buy/Sell. All orders are MIS. Fixed 5x leverage.
 
-**Status: Stage 4 of 7.** Watchlist, Event and Position pages with the trade engine, in
-**DRY_RUN only**. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
+**Status: Stage 5 of 7.** Watchlist, Event and Position pages with the trade engine, kill
+switch and auto square-off, in **DRY_RUN only**. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
 live mode is approved (Stage 7).
 
 ## Setup
@@ -94,6 +94,20 @@ In DRY_RUN, simulated orders fill against live ticks. Click a row on Positions t
 
 Options are disabled in Phase 1 (NSE stocks and NFO futures only).
 
+## Kill switch and auto square-off
+
+- **Kill switch:** a red button in the header, visible on every page. After one confirmation it:
+  - cancels every open MIS order in the account (including orders placed outside this app);
+  - waits until those cancels are confirmed;
+  - exits every MIS position at market with automatic market protection;
+  - blocks new entries until you click **Resume trading**.
+- **Auto square-off:** at `AUTO_SQUAREOFF_TIME` (default 15:10) the same sequence runs once
+  per day. If it can't finish (e.g. an exit is rejected) it retries every 5 seconds until 15:30.
+  New entries are blocked from that time until the next day.
+- CNC/NRML positions are never touched.
+- The Position Page shows each action (cancel or exit) and its result. Anything still open at
+  the end is reported as INCOMPLETE, so you can close it manually in Kite.
+
 ## Test
 
 ```sh
@@ -136,6 +150,7 @@ kite_scalp/
   events.py         Event Page rows: validation, sizing, preview
   engine.py         trade state machine and protection logic
   broker.py         order placement (DRY_RUN simulator; MIS only; 9 req/s throttle)
+  squareoff.py      kill switch and auto square-off
 config/
   indices.toml      indices and their constituent CSV sources
   app.py            FastAPI app

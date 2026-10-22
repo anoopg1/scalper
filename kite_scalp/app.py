@@ -1,5 +1,6 @@
-"""FastAPI app. Stage 4: login, read-only Kite calls, watchlists, indices, live prices,
-Event Page and Position Page with the trade engine, in DRY_RUN only.
+"""FastAPI app. Stage 5: login, read-only Kite calls, watchlists, indices, live prices,
+Event and Position pages with the trade engine, kill switch and auto square-off.
+DRY_RUN only.
 
 Endpoints are async so all DB/state access stays on the event-loop thread.
 """
@@ -34,6 +35,7 @@ from .kite_client import KiteGateway
 from .kite_errors import ErrorKind, KiteCallError
 from .prices import PriceHub
 from .session import SessionStore
+from .squareoff import SquareOff, SquareOffBusy
 from .ticker import TickerService, _default_factory, _reactor_call
 
 log = logging.getLogger(__name__)
@@ -41,6 +43,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 PROBE_INTERVAL_S = 30
 ORDER_POLL_INTERVAL_S = 3
+SQUAREOFF_CHECK_S = 5
 MAX_LTP_KEYS = 1000
 MAX_QUOTE_KEYS = 500
 
@@ -101,6 +104,8 @@ class AppState:
         self.prices = PriceHub()
         self.broker = DryRunBroker(self.db, now)
         self.engine = TradeEngine(self.db, self.broker, now, notify=self.notify_trades)
+        self.squareoff = SquareOff(self.db, self.broker, self.engine, now, settings.auto_squareoff_time,
+                                   notify=self.notify_trades)
         self._placing: set[int] = set()
         self._notify_pending = False
         self.ticker = TickerService(self._on_ticks, now,
@@ -164,6 +169,9 @@ class AppState:
             raise EngineError("this row is already being placed", 409)
         self._placing.add(event_id)
         try:
+            block = self.squareoff.entry_block()
+            if block:
+                raise EngineError(f"New entries are blocked: {block}", 409)
             ev = evs.get(self.db, event_id)
             if ev.get("problem"):
                 raise EngineError(ev["problem"], 409)
@@ -337,6 +345,12 @@ class AppState:
                 **self.instrument_refresh,
             },
             "constituents": self.constituent_refresh,
+            "trading": {
+                "entry_block": self.squareoff.entry_block(),
+                "halt": self.squareoff.halt_info(),
+                "squareoff_time": self.settings.auto_squareoff_time.strftime("%H:%M"),
+                "running": self.squareoff.running_id,
+            },
         }
 
 
@@ -363,6 +377,15 @@ def create_app(
             with contextlib.suppress(Exception):
                 await state.engine.poll()
 
+    async def squareoff_loop(state: AppState) -> None:
+        """Runs the auto square-off at AUTO_SQUAREOFF_TIME (retried until it completes)."""
+        while True:
+            try:
+                await state.squareoff.tick()
+            except Exception:  # noqa: BLE001 - keep the scheduler alive; the run itself records failures
+                log.exception("auto square-off check failed")
+            await asyncio.sleep(SQUAREOFF_CHECK_S)
+
     async def probe_loop(state: AppState) -> None:
         await state.refresh_constituents()
         while True:
@@ -383,7 +406,8 @@ def create_app(
         )
         state.ensure_ticker()
         tasks = [asyncio.create_task(probe_loop(state)), asyncio.create_task(state.prices.run()),
-                 asyncio.create_task(order_poll_loop(state))] if background_tasks else []
+                 asyncio.create_task(order_poll_loop(state)),
+                 asyncio.create_task(squareoff_loop(state))] if background_tasks else []
         try:
             yield
         finally:
@@ -621,6 +645,29 @@ def create_app(
         """Cancel the unfilled part of the entry (rule 10)."""
         await st(request).engine.cancel_entry(trade_id)
         return {"ok": True}
+
+    @app.post("/api/kill")
+    async def kill_switch(request: Request) -> dict[str, object]:
+        """Cancel every open MIS order and exit every MIS position at market. Blocks entries until Resume."""
+        state = st(request)
+        try:
+            run_id = await state.squareoff.run("KILL")
+        except SquareOffBusy as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return state.squareoff.runs(1)[0] | {"id": run_id}
+
+    @app.post("/api/resume")
+    async def resume(request: Request) -> dict[str, object]:
+        state = st(request)
+        try:
+            state.squareoff.resume()
+        except SquareOffBusy as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"entry_block": state.squareoff.entry_block()}
+
+    @app.get("/api/squareoff/runs")
+    async def squareoff_runs(request: Request, limit: int = 5) -> list[dict[str, Any]]:
+        return st(request).squareoff.runs(min(max(limit, 1), 50))
 
     @app.get("/api/audit")
     async def audit(request: Request, limit: int = 100) -> list[dict[str, Any]]:

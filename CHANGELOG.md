@@ -2,6 +2,21 @@
 
 Decisions not specified in the original brief.
 
+## Stage 5 — 2026-10-22
+
+You approved these before the build:
+- The kill switch and auto square-off act on everything MIS in the account, including orders and positions placed outside the app. CNC/NRML are never touched.
+- Market exits use `market_protection = -1` (automatic).
+- After the kill switch, entries stay blocked until you click Resume. After 15:10, entries are blocked for the rest of the day.
+
+Further decisions:
+- Cancels are confirmed final (or time out after 10 s) before any exit is placed. A protective leg can't fill after its position has been exited, and a leg that fills during the cancel is simply not exited again.
+- Exits are worked out from the broker's net positions. When this app's trades explain a position, each trade gets its own exit, so its P&L stays correct. Any remainder (e.g. manual shares) gets a separate exit tagged `ksX`. If the trades don't explain the position, the broker position is exited as one order and the trades are flagged MISMATCH.
+- While halted, the engine places and modifies nothing on its own. A late entry fill gets no legs; the square-off exits it instead.
+- Auto square-off runs only between AUTO_SQUAREOFF_TIME and 15:30, so a restart in the evening can't cancel after-market orders. It counts as done for the day only when it completes; otherwise it retries every 5 s.
+- The kill-switch halt survives restarts. The auto square-off halt clears the next day.
+- Each run is stored in the `squareoff_runs` table, with every action and its result.
+
 ## Stage 4 — 2026-10-22
 
 You approved these before the build:

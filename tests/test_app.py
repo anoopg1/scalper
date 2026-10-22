@@ -425,3 +425,44 @@ def test_sim_fill_validation(env):
     _, _, _, client = env
     with client() as c:
         assert c.post("/api/sim/fill", json={"order_id": "nope", "quantity": 1}).status_code == 404
+
+
+# ---------------------------------------------------------------- Stage 5
+
+
+def test_kill_switch_endpoint_and_resume(env):
+    _, _, _, client = env
+    with client() as c:
+        _ready(c)
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        c.post(f"/api/events/{ev['id']}/place")
+        state = c.app.state.s
+        c.portal.call(state.engine.wait_idle)
+        t = c.get("/api/trades").json()[0]
+        c.post("/api/sim/fill", json={"order_id": t["entry"]["order_id"], "quantity": 41})
+        c.portal.call(state.engine.wait_idle)
+
+        run = c.post("/api/kill").json()
+        assert run["kind"] == "KILL" and run["status"] == "DONE"
+        assert any(a["action"] == "exit" and a["status"] == "filled" for a in run["actions"])
+        assert c.get("/api/trades").json()[0]["status"] == "CLOSED"
+        s = c.get("/api/status").json()["trading"]
+        assert "kill switch" in s["entry_block"] and s["halt"]["kind"] == "KILL"
+
+        ev2 = c.post("/api/events", json=NEW_EVENT).json()
+        r = c.post(f"/api/events/{ev2['id']}/place")
+        assert r.status_code == 409 and "blocked" in r.json()["detail"]
+        assert c.post("/api/resume").json()["entry_block"] is None
+        assert c.post(f"/api/events/{ev2['id']}/place").status_code == 201
+        assert c.get("/api/squareoff/runs").json()[0]["kind"] == "KILL"
+
+
+def test_entries_blocked_after_squareoff_time(env):
+    _, clock, _, client = env
+    with client() as c:
+        _ready(c)
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        clock.t = clock.t.replace(hour=15, minute=10)
+        r = c.post(f"/api/events/{ev['id']}/place")
+        assert r.status_code == 409 and "15:10" in r.json()["detail"]
+        assert "15:10" in c.get("/api/status").json()["trading"]["entry_block"]
