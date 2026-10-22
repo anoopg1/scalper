@@ -466,3 +466,37 @@ def test_entries_blocked_after_squareoff_time(env):
         r = c.post(f"/api/events/{ev['id']}/place")
         assert r.status_code == 409 and "15:10" in r.json()["detail"]
         assert "15:10" in c.get("/api/status").json()["trading"]["entry_block"]
+
+
+# ---------------------------------------------------------------- Stage 6
+
+
+def test_startup_reconcile_report_and_ack(env):
+    _, _, _, client = env
+    with client() as c:
+        rep = c.get("/api/reconcile").json()
+        assert rep["status"] == "OK" and rep["acknowledged"]
+        s = c.get("/api/status").json()
+        assert s["reconcile"]["status"] == "OK" and s["protection"]["ok"] is True
+        assert c.post("/api/reconcile").json()["status"] == "OK"
+        assert c.post("/api/reconcile/ack").status_code == 200
+        assert c.get("/api/protection").json()["ok"] is True
+
+
+def test_mismatch_at_startup_blocks_entries_until_ack(env):
+    settings, _, _, client = env
+    with client() as c:
+        _ready(c)
+        state = c.app.state.s
+        oid = c.portal.call(lambda: state.broker.place_order(
+            exchange="NSE", tradingsymbol="INFY", instrument_token=408065, transaction_type="BUY",
+            quantity=3, order_type="LIMIT", price=__import__("decimal").Decimal("100")))
+        assert oid
+    with client() as c:                                   # restart: the manual order is found
+        rep = c.get("/api/reconcile").json()
+        assert rep["status"] == "MISMATCH" and rep["items"][0]["kind"] == "UNKNOWN_ORDER"
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        r = c.post(f"/api/events/{ev['id']}/place")
+        assert r.status_code == 409 and "startup check" in r.json()["detail"]
+        c.post("/api/reconcile/ack")
+        assert c.post(f"/api/events/{ev['id']}/place").status_code == 201

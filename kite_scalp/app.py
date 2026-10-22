@@ -1,6 +1,6 @@
-"""FastAPI app. Stage 5: login, read-only Kite calls, watchlists, indices, live prices,
-Event and Position pages with the trade engine, kill switch and auto square-off.
-DRY_RUN only.
+"""FastAPI app. Stage 6: login, read-only Kite calls, watchlists, indices, live prices,
+Event and Position pages with the trade engine, kill switch, auto square-off,
+startup reconciliation and the protection check. DRY_RUN only.
 
 Endpoints are async so all DB/state access stays on the event-loop thread.
 """
@@ -34,6 +34,7 @@ from .engine import EngineError, TradeEngine
 from .kite_client import KiteGateway
 from .kite_errors import ErrorKind, KiteCallError
 from .prices import PriceHub
+from .reconcile import Reconciler
 from .session import SessionStore
 from .squareoff import SquareOff, SquareOffBusy
 from .ticker import TickerService, _default_factory, _reactor_call
@@ -106,6 +107,7 @@ class AppState:
         self.engine = TradeEngine(self.db, self.broker, now, notify=self.notify_trades)
         self.squareoff = SquareOff(self.db, self.broker, self.engine, now, settings.auto_squareoff_time,
                                    notify=self.notify_trades)
+        self.reconciler = Reconciler(self.db, self.broker, self.engine, now, notify=self.notify_trades)
         self._placing: set[int] = set()
         self._notify_pending = False
         self.ticker = TickerService(self._on_ticks, now,
@@ -154,6 +156,10 @@ class AppState:
 
     # ------------------------------------------------------------ orders
 
+    def entry_block(self) -> str | None:
+        """Why new entries are refused right now (startup check, kill switch, square-off time)."""
+        return self.reconciler.entry_block() or self.squareoff.entry_block()
+
     async def margin_check(self, ev: dict[str, Any]) -> dict[str, object]:
         """Required margin (Kite order margins) vs available equity margin."""
         result = await self.gateway.order_margins(evs.margin_params(ev))
@@ -169,7 +175,7 @@ class AppState:
             raise EngineError("this row is already being placed", 409)
         self._placing.add(event_id)
         try:
-            block = self.squareoff.entry_block()
+            block = self.entry_block()
             if block:
                 raise EngineError(f"New entries are blocked: {block}", 409)
             ev = evs.get(self.db, event_id)
@@ -345,8 +351,11 @@ class AppState:
                 **self.instrument_refresh,
             },
             "constituents": self.constituent_refresh,
+            "reconcile": {k: self.reconciler.report[k] for k in ("status", "ran_at", "acknowledged")}
+            | {"findings": len(self.reconciler.report["items"])},
+            "protection": self.reconciler.protection,
             "trading": {
-                "entry_block": self.squareoff.entry_block(),
+                "entry_block": self.entry_block(),
                 "halt": self.squareoff.halt_info(),
                 "squareoff_time": self.settings.auto_squareoff_time.strftime("%H:%M"),
                 "running": self.squareoff.running_id,
@@ -376,6 +385,8 @@ def create_app(
             await asyncio.sleep(ORDER_POLL_INTERVAL_S)
             with contextlib.suppress(Exception):
                 await state.engine.poll()
+            with contextlib.suppress(Exception):
+                await state.reconciler.check_protection()
 
     async def squareoff_loop(state: AppState) -> None:
         """Runs the auto square-off at AUTO_SQUAREOFF_TIME (retried until it completes)."""
@@ -405,6 +416,7 @@ def create_app(
             settings.protection_mode, settings.db_path, state.login_needed,
         )
         state.ensure_ticker()
+        await state.reconciler.run()  # rebuild state from the broker before any new action
         tasks = [asyncio.create_task(probe_loop(state)), asyncio.create_task(state.prices.run()),
                  asyncio.create_task(order_poll_loop(state)),
                  asyncio.create_task(squareoff_loop(state))] if background_tasks else []
@@ -668,6 +680,27 @@ def create_app(
     @app.get("/api/squareoff/runs")
     async def squareoff_runs(request: Request, limit: int = 5) -> list[dict[str, Any]]:
         return st(request).squareoff.runs(min(max(limit, 1), 50))
+
+    @app.get("/api/reconcile")
+    async def reconcile_report(request: Request) -> dict[str, Any]:
+        return st(request).reconciler.report
+
+    @app.post("/api/reconcile")
+    async def reconcile_again(request: Request) -> dict[str, Any]:
+        return await st(request).reconciler.run()
+
+    @app.post("/api/reconcile/ack")
+    async def reconcile_ack(request: Request) -> dict[str, Any]:
+        state = st(request)
+        try:
+            state.reconciler.acknowledge()
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return state.reconciler.report
+
+    @app.get("/api/protection")
+    async def protection(request: Request) -> dict[str, Any]:
+        return await st(request).reconciler.check_protection()
 
     @app.get("/api/audit")
     async def audit(request: Request, limit: int = 100) -> list[dict[str, Any]]:

@@ -3,8 +3,9 @@
 Manual intraday scalping UI for NSE equities and index F&O on Zerodha Kite Connect.
 Entries happen only when you click Buy/Sell. All orders are MIS. Fixed 5x leverage.
 
-**Status: Stage 5 of 7.** Watchlist, Event and Position pages with the trade engine, kill
-switch and auto square-off, in **DRY_RUN only**. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
+**Status: Stage 6 of 7 — ready for your review.** Watchlist, Event and Position pages,
+trade engine, kill switch, auto square-off, startup reconciliation and the protection banner,
+all in **DRY_RUN only**. Live mode (Stage 7) needs your approval. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
 live mode is approved (Stage 7).
 
 ## Setup
@@ -108,6 +109,22 @@ Options are disabled in Phase 1 (NSE stocks and NFO futures only).
 - The Position Page shows each action (cancel or exit) and its result. Anything still open at
   the end is reported as INCOMPLETE, so you can close it manually in Kite.
 
+## Startup check and protection banner
+
+- **On every start**, the app reads the broker's orders and positions before allowing any new entry:
+  - fills and cancellations that happened while it was down are applied, and protection is
+    placed for any entry that filled;
+  - it reports orders it believes are live that the broker doesn't have, open MIS orders
+    placed outside the app, and net positions its trades don't explain.
+- **If anything is found**, new entries stay blocked until you review the findings and click
+  **Acknowledge & allow entries** on the Position Page. **Re-check** runs the check again. The
+  kill switch always works.
+- **Every 3 seconds**, the app confirms that each open MIS position is covered by a live
+  target and stop-loss for exactly the open quantity. If that can't be confirmed for more
+  than 3 seconds, a red **Protection not confirmed** banner lists the problems on the Position
+  Page, and a red dot appears on the Positions tab. Causes include a missing or wrongly sized
+  leg, a flagged trade, a position not opened by this app, or positions that can't be read.
+
 ## Test
 
 ```sh
@@ -151,6 +168,7 @@ kite_scalp/
   engine.py         trade state machine and protection logic
   broker.py         order placement (DRY_RUN simulator; MIS only; 9 req/s throttle)
   squareoff.py      kill switch and auto square-off
+  reconcile.py      startup reconciliation and the protection check
 config/
   indices.toml      indices and their constituent CSV sources
   app.py            FastAPI app

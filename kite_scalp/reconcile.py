@@ -1,0 +1,211 @@
+"""Startup reconciliation and the continuous protection check.
+
+Reconciliation (startup, after login, or on demand):
+  * fetch the broker's orders and positions;
+  * feed every order this app knows through the engine, so fills and
+    cancellations that happened while the app was down are applied;
+  * report: orders we think are live that the broker does not have, live MIS
+    orders placed outside this app, net positions that differ from this app's
+    trades, and open positions without confirmed protection.
+New entries stay blocked until the reconciliation has run and any findings
+have been acknowledged by the user.
+
+Protection check (every few seconds): every open MIS position must be covered
+by this app's live target and stop-loss for exactly the open quantity. Anything
+else, held for longer than a short grace period, is reported for the red banner.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections import defaultdict
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+
+from .broker import is_terminal
+from .engine import LEG_ROLES, STOPLOSS, TARGET, TradeEngine
+
+log = logging.getLogger(__name__)
+
+# A trade's legs are placed or resized a moment after its fill; don't alarm inside this window.
+GRACE_S = 3.0
+
+
+def _item(kind: str, severity: str, message: str, symbol: str | None = None,
+          trade_id: int | None = None, order_id: str | None = None) -> dict[str, Any]:
+    return {"kind": kind, "severity": severity, "message": message, "symbol": symbol,
+            "trade_id": trade_id, "order_id": order_id}
+
+
+class Reconciler:
+    def __init__(self, conn: sqlite3.Connection, broker: Any, engine: TradeEngine,
+                 now: Callable[[], datetime], notify: Callable[[], None] = lambda: None) -> None:
+        self.conn = conn
+        self.broker = broker
+        self.engine = engine
+        self.now = now
+        self.notify = notify
+        self.report: dict[str, Any] = {"status": "PENDING", "ran_at": None, "items": [],
+                                       "updated_orders": 0, "acknowledged": False}
+        self.protection: dict[str, Any] = {"ok": True, "checked_at": None, "issues": []}
+        self._first_seen: dict[str, datetime] = {}
+
+    # ================================================================ reconciliation
+
+    async def run(self) -> dict[str, Any]:
+        try:
+            book = {o["order_id"]: o for o in await self.broker.orders()}
+            ours = {r["order_id"]: r for r in self.conn.execute("SELECT * FROM orders")}
+            items: list[dict[str, Any]] = []
+
+            # 1. Rebuild state from the broker's view of our orders.
+            updated = 0
+            for oid, row in ours.items():
+                o = book.get(oid)
+                if o is None:
+                    if not is_terminal(row["status"]):
+                        items.append(_item("ORDER_MISSING", "error",
+                                           f"{row['role'].lower()} order {oid} ({row['transaction_type']} "
+                                           f"{row['quantity']} {row['tradingsymbol']}) is live here but unknown "
+                                           "to the broker", row["tradingsymbol"], row["trade_id"], oid))
+                    continue
+                if (o.get("status"), int(o.get("filled_quantity") or 0)) != (row["status"], row["filled_quantity"]):
+                    updated += 1
+                    await self.engine.handle_update(o)
+            await self.engine.wait_idle()
+
+            # 2. Live MIS orders this app did not place.
+            for oid, o in book.items():
+                if oid not in ours and o.get("product") == "MIS" and not is_terminal(o.get("status")):
+                    items.append(_item("UNKNOWN_ORDER", "warning",
+                                       f"open order {oid} ({o['transaction_type']} {o['quantity']} "
+                                       f"{o['tradingsymbol']} {o['order_type']}) was not placed by this app",
+                                       o["tradingsymbol"], None, oid))
+
+            # 3. Net positions vs this app's trades, and 4. protection.
+            positions = await self.broker.positions()
+            items += self._position_items(positions)
+            items += self._protection_issues(positions)
+
+            errors = any(i["severity"] in ("error", "warning") for i in items)
+            self.report = {"status": "MISMATCH" if errors else "OK", "ran_at": self.now().isoformat(),
+                           "items": items, "updated_orders": updated, "acknowledged": not errors}
+            summary = (f"{len(items)} finding(s), {updated} order(s) updated from the broker" if items
+                       else f"all consistent; {updated} order(s) updated from the broker")
+            self.engine.audit("RECONCILE_" + self.report["status"], f"Startup check: {summary}",
+                              level=logging.WARNING if errors else logging.INFO)
+            for i in items:
+                self.engine.audit(i["kind"], i["message"], i["trade_id"], i["order_id"], level=logging.WARNING)
+        except Exception as exc:  # noqa: BLE001 - failure must block entries, not crash the app
+            log.exception("reconciliation failed")
+            self.report = {"status": "ERROR", "ran_at": self.now().isoformat(), "updated_orders": 0,
+                           "items": [_item("RECONCILE_ERROR", "error", f"{type(exc).__name__}: {exc}")],
+                           "acknowledged": False}
+            self.engine.audit("RECONCILE_ERROR", str(exc), level=logging.ERROR)
+        self.notify()
+        return self.report
+
+    def acknowledge(self) -> None:
+        if self.report["status"] in ("PENDING", "ERROR"):
+            raise ValueError("run the startup check successfully first")
+        self.report["acknowledged"] = True
+        self.engine.audit("RECONCILE_ACK", f"User acknowledged {len(self.report['items'])} finding(s)")
+        self.notify()
+
+    def entry_block(self) -> str | None:
+        r = self.report
+        if r["status"] == "PENDING":
+            return "startup check with the broker has not run yet"
+        if r["status"] == "ERROR":
+            return "startup check failed; re-run it from the Position Page"
+        if not r["acknowledged"]:
+            return f"startup check found {len(r['items'])} mismatch(es); review and acknowledge them on the Position Page"
+        return None
+
+    def _position_items(self, positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        broker_net: dict[tuple[str, str], int] = defaultdict(int)
+        for p in positions:
+            if p.get("product", "MIS") == "MIS":
+                broker_net[(p["exchange"], p["tradingsymbol"])] += p["quantity"]
+        app_net: dict[tuple[str, str], int] = {
+            k: sum(q for _, q in v) for k, v in self.engine.open_by_instrument().items()}
+        items = []
+        for key in sorted(set(broker_net) | set(app_net)):
+            b, a = broker_net.get(key, 0), app_net.get(key, 0)
+            if b != a:
+                items.append(_item("POSITION_MISMATCH", "error",
+                                   f"broker net position {b:+d} for {key[1]}, this app's trades account for {a:+d}",
+                                   key[1]))
+        return items
+
+    # ================================================================ protection
+
+    def _protection_issues(self, positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Open positions without confirmed protection (no grace period)."""
+        issues: list[dict[str, Any]] = []
+        explained: dict[tuple[str, str], int] = defaultdict(int)
+        for (exchange, symbol), trades in self.engine.open_by_instrument().items():
+            for trade_id, signed_open in trades:
+                explained[(exchange, symbol)] += signed_open
+                problem = self._trade_problem(trade_id, abs(signed_open))
+                if problem:
+                    issues.append({"kind": "UNPROTECTED", "severity": "error", "symbol": symbol,
+                                   "trade_id": trade_id, "order_id": None,
+                                   "message": f"trade #{trade_id} {symbol} open {signed_open:+d}: {problem}"})
+        for p in positions:
+            if p.get("product", "MIS") != "MIS" or not p["quantity"]:
+                continue
+            extra = p["quantity"] - explained.get((p["exchange"], p["tradingsymbol"]), 0)
+            if extra:
+                issues.append({"kind": "UNPROTECTED", "severity": "error", "symbol": p["tradingsymbol"],
+                               "trade_id": None, "order_id": None,
+                               "message": f"{p['tradingsymbol']} {extra:+d} is open at the broker without "
+                                          "protection from this app"})
+        return issues
+
+    def _trade_problem(self, trade_id: int, open_qty: int) -> str | None:
+        t = self.conn.execute("SELECT flag FROM trades WHERE id = ?", (trade_id,)).fetchone()
+        if t["flag"]:
+            return f"flagged {t['flag']}"
+        live = {r["role"]: r for r in self.conn.execute(
+            "SELECT * FROM orders WHERE trade_id = ? AND role IN (?, ?)", (trade_id, *LEG_ROLES))
+            if not is_terminal(r["status"])}
+        problems = []
+        for role, name in ((STOPLOSS, "stop-loss"), (TARGET, "target")):
+            leg = live.get(role)
+            if leg is None:
+                problems.append(f"no live {name}")
+            elif leg["quantity"] - leg["filled_quantity"] != open_qty:
+                problems.append(f"{name} covers {leg['quantity'] - leg['filled_quantity']}, not {open_qty}")
+        return ", ".join(problems) or None
+
+    async def check_protection(self) -> dict[str, Any]:
+        """Periodic check for the red banner. Issues must persist past GRACE_S to be shown."""
+        try:
+            positions = await self.broker.positions()
+        except Exception as exc:  # noqa: BLE001 - if we cannot look, we cannot confirm protection
+            self.protection = {"ok": False, "checked_at": self.now().isoformat(),
+                               "issues": [{"kind": "UNPROTECTED", "severity": "error", "symbol": None,
+                                           "trade_id": None, "order_id": None,
+                                           "message": f"cannot read positions from the broker: {exc}"}]}
+            return self.protection
+        now = self.now()
+        current = self._protection_issues(positions)
+        keys = {i["message"].split(":")[0] for i in current}
+        self._first_seen = {k: v for k, v in self._first_seen.items() if k in keys}
+        shown = []
+        for i in current:
+            k = i["message"].split(":")[0]
+            first = self._first_seen.setdefault(k, now)
+            if (now - first).total_seconds() >= GRACE_S:
+                shown.append(i)
+        was_ok = self.protection["ok"]
+        self.protection = {"ok": not shown, "checked_at": now.isoformat(), "issues": shown}
+        if was_ok and shown:
+            for i in shown:
+                self.engine.audit("UNPROTECTED", i["message"], i["trade_id"], level=logging.ERROR)
+        if was_ok != (not shown):
+            self.notify()
+        return self.protection

@@ -2,6 +2,16 @@
 
 Decisions not specified in the original brief.
 
+## Stage 6 — 2026-10-22
+
+- Reconciliation runs at startup, before the app serves any request, and on demand via Re-check.
+- "Before allowing new actions" is read as: new entries are blocked until the check has run, and until any findings are acknowledged. Cancel, the kill switch and auto square-off are never blocked.
+- Orders that changed while the app was down go through the normal engine path. An entry that filled while the app was down therefore gets its protection placed during reconciliation, unless the engine is halted or the trade is flagged.
+- Open MIS orders placed outside the app are warnings; they also need acknowledging. Position differences and unprotected positions are errors.
+- Protection is "confirmed" only when each open trade has a live target and a live stop-loss whose remaining quantity equals the open quantity, and the trade has no flag. Any MIS position this app's trades don't explain counts as unprotected.
+- A problem must last 3 s before the red banner shows, so legs being placed or resized right after a fill don't cause false alarms. If positions can't be read, protection counts as not confirmed.
+- The protection check runs every 3 s, after the order poll.
+
 ## Stage 5 — 2026-10-22
 
 You approved these before the build:

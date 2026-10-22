@@ -27,6 +27,7 @@
     --up-bg: rgba(74,222,128,.14); --down-bg: rgba(248,113,113,.14); --shadow: 0 8px 24px rgba(0,0,0,.5);
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
          display: flex; flex-direction: column; }
@@ -214,6 +215,15 @@
   .run-status.DONE { color: var(--up); } .run-status.INCOMPLETE, .run-status.FAILED { color: var(--down); } .run-status.RUNNING { color: var(--warn); }
   .act-ok { color: var(--up); } .act-bad { color: var(--down); }
   .danger-btn { background: var(--down); border-color: var(--down); color: #fff; font-weight: 600; }
+  .prot-banner { background: var(--down); color: #fff; border-radius: 10px; padding: 12px 16px; }
+  .prot-banner strong { display: block; font-size: 15px; margin-bottom: 4px; }
+  .prot-banner ul { margin: 0; padding-left: 18px; line-height: 1.55; }
+  .recon { border-left: 4px solid var(--warn); }
+  .recon.ok { border-left-color: var(--up); }
+  .recon.bad { border-left-color: var(--down); }
+  .recon-items { margin: 0; padding: 4px 16px 12px 34px; line-height: 1.6; font-size: 13px; }
+  .recon-items .sev-error { color: var(--down); } .recon-items .sev-warning { color: var(--warn); }
+  nav a .alert-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--down); margin-left: 6px; }
 
   /* ---------------------------------------------------------- modal */
   dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--fg);
@@ -294,7 +304,7 @@
   <nav>
     <a href="#watchlist" data-view="watchlist">Watchlist</a>
     <a href="#event" data-view="event">Event<span class="n" id="n-events" hidden></span></a>
-    <a href="#positions" data-view="positions">Positions<span class="n" id="n-pos" hidden></span></a>
+    <a href="#positions" data-view="positions">Positions<span class="n" id="n-pos" hidden></span><span class="alert-dot" id="pos-alert" hidden title="Protection not confirmed"></span></a>
     <a href="#diagnostics" data-view="diagnostics">Diagnostics</a>
   </nav>
   <span class="spacer"></span>
@@ -352,6 +362,12 @@
 
   <div class="view" id="v-positions">
     <div class="page">
+      <div class="prot-banner" id="prot-banner" hidden><strong>Protection not confirmed</strong><ul id="prot-list"></ul></div>
+      <div class="box recon" id="box-recon" hidden><div class="box-head"><h2>Startup check</h2><span class="run-status" id="recon-status"></span>
+        <span class="muted" id="recon-meta" style="font-size:12px"></span><span class="spacer"></span>
+        <button class="btn sm" onclick="recheck()">Re-check</button>
+        <button class="btn sm primary" id="recon-ack" onclick="ackRecon()">Acknowledge &amp; allow entries</button></div>
+        <ul class="recon-items" id="recon-items"></ul></div>
       <div class="box" id="box-run" hidden><div class="box-head"><h2 id="run-title">Square-off</h2><span class="run-status" id="run-status"></span>
         <span class="spacer"></span><span class="muted" id="run-time" style="font-size:12px"></span></div>
         <div class="muted" id="run-msg" style="padding:8px 16px 0;font-size:13px"></div>
@@ -1216,6 +1232,44 @@ async function loadRun() {
     : el("div", { class: "empty" }, r.status === "RUNNING" ? "Working…" : "Nothing to cancel or exit."));
 }
 
+// ------------------------------------------------------------ startup check & protection
+
+let reconSig = "";
+async function loadRecon() {
+  let r;
+  try { r = await api("/api/reconcile"); } catch (e) { return; }
+  const box = $("box-recon");
+  const clean = r.status === "OK";
+  box.hidden = false;
+  box.className = "box recon " + (clean ? "ok" : r.acknowledged ? "" : "bad");
+  $("recon-status").textContent = clean ? "consistent" : r.status === "MISMATCH" ? (r.acknowledged ? "acknowledged" : "needs review") : r.status.toLowerCase();
+  $("recon-status").className = "run-status " + (clean ? "DONE" : r.acknowledged ? "RUNNING" : "FAILED");
+  $("recon-meta").textContent = r.ran_at ? `${new Date(r.ran_at).toLocaleTimeString("en-IN")} · ${r.updated_orders} order(s) updated from the broker` : "";
+  $("recon-ack").hidden = clean || r.acknowledged || r.status !== "MISMATCH";
+  $("recon-items").replaceChildren(...r.items.map(i => el("li", { class: "sev-" + i.severity }, i.message)));
+  if (clean) $("recon-items").replaceChildren(el("li", { class: "muted", style: "list-style:none;margin-left:-18px" },
+    "Orders and positions match the broker."));
+}
+
+async function recheck() {
+  try { const r = await send("POST", "/api/reconcile"); toast(r.status === "OK" ? "Startup check: all consistent" : `Startup check: ${r.items.length} finding(s)`, r.status !== "OK"); }
+  catch (e) { fail(e); }
+  loadRecon(); refreshStatus();
+}
+
+async function ackRecon() {
+  if (!confirm("Acknowledge these findings and allow new entries?")) return;
+  try { await send("POST", "/api/reconcile/ack"); toast("Findings acknowledged"); } catch (e) { fail(e); }
+  loadRecon(); refreshStatus();
+}
+
+function renderProtection(p) {
+  const bad = !p.ok;
+  $("prot-banner").hidden = !bad;
+  $("pos-alert").hidden = !bad;
+  $("prot-list").replaceChildren(...(p.issues || []).map(i => el("li", {}, i.message)));
+}
+
 // ------------------------------------------------------------ diagnostics
 
 async function show(url, outId) {
@@ -1299,6 +1353,10 @@ async function refreshStatus() {
   $("halt-text").textContent = entryBlock ? `New entries blocked: ${entryBlock}` : "";
   $("resume-btn").hidden = !(tr.halt && tr.halt.kind === "KILL") || tr.running;
   if (wasBlocked !== entryBlock) renderEvents();
+
+  renderProtection(s.protection);
+  const rs = JSON.stringify(s.reconcile);
+  if (rs !== reconSig) { reconSig = rs; loadRecon(); }
 
   const c = s.instruments.counts;
   $("diag-status").replaceChildren(...[
