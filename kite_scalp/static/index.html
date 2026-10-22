@@ -5,27 +5,172 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kite-scalp</title>
 <style>
-  body { font: 14px system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d2330; }
-  #mode { padding: 8px 16px; font-weight: 700; letter-spacing: .04em; }
-  #mode.dry { background: #2d6cdf; color: #fff; }
-  #mode.live { background: #c62828; color: #fff; }
-  main { padding: 16px; }
-  code { background: #e8eaee; padding: 1px 4px; border-radius: 3px; }
+  :root { --bg: #f6f7f9; --card: #fff; --fg: #1d2330; --muted: #667085; --line: #e3e6eb;
+          --ok: #1b7f3b; --bad: #c62828; --warn: #b26a00; --dry: #2d6cdf; }
+  * { box-sizing: border-box; }
+  body { font: 14px system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--fg); }
+  #mode { padding: 6px 16px; font-weight: 700; letter-spacing: .04em; color: #fff; }
+  #mode.dry { background: var(--dry); }
+  #mode.live { background: var(--bad); }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 8px 16px; background: var(--card);
+         border-bottom: 1px solid var(--line); align-items: center; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
+  #login-banner { display: none; padding: 10px 16px; background: #fff4e5; border-bottom: 1px solid #f5d6a8; }
+  #login-banner a.btn { margin-left: 8px; }
+  #err-banner { display: none; padding: 10px 16px; background: #fdecea; color: var(--bad);
+                border-bottom: 1px solid #f5c2c0; white-space: pre-wrap; }
+  main { padding: 16px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+  input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+  button, a.btn { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
+                  background: #f0f2f5; color: inherit; cursor: pointer; text-decoration: none; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .row input { flex: 1; }
+  pre { margin: 0; font-size: 12px; max-height: 280px; overflow: auto; background: #f7f8fa;
+        padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  .muted { color: var(--muted); }
 </style>
 </head>
 <body>
 <div id="mode">Loading…</div>
+<div id="bar">
+  <span class="pill"><span class="dot" id="d-login"></span><span id="t-login">Login</span></span>
+  <span class="pill"><span class="dot" id="d-api"></span><span id="t-api">Order API</span></span>
+  <span class="pill"><span class="dot" id="d-ws"></span><span>WebSocket: not yet (Stage 3)</span></span>
+  <span class="pill muted" id="t-inst"></span>
+</div>
+<div id="login-banner">
+  <strong>Kite login needed.</strong>
+  <a class="btn" href="/login">Log in with Kite</a>
+  <span class="muted" style="margin-left:12px">or paste request_token:</span>
+  <input id="req-token" placeholder="request_token" style="width:260px">
+  <button onclick="pasteLogin()">Submit</button>
+</div>
+<div id="err-banner"></div>
+
 <main>
-  <p>Stage 1 skeleton. Pages arrive in later stages.</p>
-  <pre id="health"></pre>
+  <section>
+    <h2>Profile</h2>
+    <div class="row"><button onclick="show('/api/profile', 'out-profile')">Fetch profile</button>
+      <button onclick="logout()">Forget token</button></div>
+    <pre id="out-profile" class="muted">—</pre>
+  </section>
+  <section>
+    <h2>Margins</h2>
+    <div class="row"><button onclick="show('/api/margins?segment=equity', 'out-margins')">Equity margins</button></div>
+    <pre id="out-margins" class="muted">—</pre>
+  </section>
+  <section>
+    <h2>LTP / Quote</h2>
+    <div class="row"><input id="keys" value="NSE:NIFTY 50,NSE:RELIANCE,NSE:INFY">
+      <button onclick="show('/api/ltp?i=' + enc('keys'), 'out-quote')">LTP</button>
+      <button onclick="show('/api/quote?i=' + enc('keys'), 'out-quote')">Quote</button></div>
+    <pre id="out-quote" class="muted">—</pre>
+  </section>
+  <section>
+    <h2>Instruments</h2>
+    <div class="row"><input id="q" placeholder="search, e.g. RELIANCE or NIFTY" onkeydown="if(event.key==='Enter')search()">
+      <button onclick="search()">Search</button>
+      <button onclick="refreshInstruments()">Refresh</button></div>
+    <table id="out-inst"><tbody><tr><td class="muted">—</td></tr></tbody></table>
+  </section>
 </main>
+
 <script>
-fetch("/api/health").then(r => r.json()).then(h => {
-  const m = document.getElementById("mode");
-  m.textContent = h.dry_run ? "DRY RUN — orders are simulated" : "LIVE — real orders";
-  m.className = h.dry_run ? "dry" : "live";
-  document.getElementById("health").textContent = JSON.stringify(h, null, 2);
-});
+const $ = id => document.getElementById(id);
+const enc = id => encodeURIComponent($(id).value);
+
+function setDot(id, state) { $(id).className = "dot " + (state === true ? "ok" : state === false ? "bad" : ""); }
+
+function showError(err) {
+  const b = $("err-banner");
+  if (!err) { b.style.display = "none"; return; }
+  b.textContent = `${err.kind}: ${err.message}` + (err.hint ? `\n${err.hint}` : "");
+  b.style.display = "block";
+}
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = body.error || { kind: "HTTP " + r.status, message: body.detail || r.statusText };
+    showError(err);
+    throw err;
+  }
+  showError(null);
+  return body;
+}
+
+async function show(url, outId) {
+  const out = $(outId);
+  out.textContent = "…";
+  try { out.textContent = JSON.stringify(await api(url), null, 2); out.className = ""; }
+  catch (e) { out.textContent = `${e.kind}: ${e.message}`; out.className = "muted"; }
+  refreshStatus();
+}
+
+async function search() {
+  const tbody = $("out-inst").tBodies[0];
+  const rows = await api("/api/instruments/search?q=" + enc("q"));
+  tbody.innerHTML = rows.length ? "" : "<tr><td class='muted'>no matches (refresh instruments after login)</td></tr>";
+  for (const i of rows) {
+    const tr = tbody.insertRow();
+    for (const v of [i.key, i.segment, i.expiry || "", "tick " + i.tick_size, "lot " + i.lot_size]) {
+      tr.insertCell().textContent = v;
+    }
+  }
+}
+
+async function refreshInstruments() {
+  $("t-inst").textContent = "Refreshing instruments…";
+  try { await api("/api/instruments/refresh", { method: "POST" }); } catch (e) {}
+  refreshStatus();
+}
+
+async function pasteLogin() {
+  try {
+    await api("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ request_token: $("req-token").value }) });
+  } catch (e) {}
+  refreshStatus();
+}
+
+async function logout() { await api("/api/logout", { method: "POST" }); refreshStatus(); }
+
+async function refreshStatus() {
+  let s;
+  try { s = await (await fetch("/api/status")).json(); }
+  catch (e) { setDot("d-api", false); $("t-api").textContent = "Local server unreachable"; return; }
+
+  const m = $("mode");
+  m.textContent = s.mode === "LIVE" ? "LIVE — real orders" : "DRY RUN — orders are simulated";
+  m.className = s.mode === "LIVE" ? "live" : "dry";
+
+  setDot("d-login", !s.login_needed);
+  $("t-login").textContent = s.login_needed
+    ? (s.has_credentials ? "Login needed" : "API_KEY / API_SECRET missing in .env")
+    : `${s.user_name || s.user_id} · token valid until ${new Date(s.token_expires_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`;
+  $("login-banner").style.display = s.login_needed && s.has_credentials ? "block" : "none";
+
+  const a = s.api;
+  setDot("d-api", a.reachable);
+  let apiText = a.reachable === null ? "Order API: not checked" : a.reachable ? "Order API: reachable" : "Order API: unreachable";
+  if (a.last_error && a.last_error_at > (a.last_ok || "")) apiText += ` (last error: ${a.last_error.kind})`;
+  $("t-api").textContent = apiText;
+  if (a.last_error && a.last_error.kind === "IP_NOT_ALLOWED" && a.last_error_at > (a.last_ok || "")) showError(a.last_error);
+
+  const c = s.instruments.counts;
+  $("t-inst").textContent = s.instruments.running ? "Refreshing instruments…"
+    : `Instruments: NSE ${c.NSE || 0}, NFO ${c.NFO || 0}` + (s.instruments.fetched_on.NSE ? ` (${s.instruments.fetched_on.NSE})` : "");
+}
+
+refreshStatus();
+setInterval(refreshStatus, 5000);
 </script>
 </body>
 </html>
