@@ -81,6 +81,55 @@ class FakeKite:
         return {k: {"instrument_token": self._token(k), "last_price": 100.0,
                     "ohlc": {"close": 99.0}, "depth": {}} for k in keys}
 
+    # ---- order endpoints: only reached through broker.LiveBroker in tests (never real Kite)
+    def place_order(self, **params):
+        self._record("place_order", params)
+        self.live_orders = getattr(self, "live_orders", {})
+        oid = f"KITE{len(self.live_orders) + 1:04d}"
+        self.live_orders[oid] = {
+            "order_id": oid, "variety": params["variety"], "exchange": params["exchange"],
+            "tradingsymbol": params["tradingsymbol"], "instrument_token": self._token(
+                f"{params['exchange']}:{params['tradingsymbol']}"),
+            "transaction_type": params["transaction_type"], "order_type": params["order_type"],
+            "product": params["product"], "quantity": params["quantity"], "filled_quantity": 0,
+            "price": params.get("price", 0), "trigger_price": params.get("trigger_price", 0),
+            "average_price": 0, "status": "OPEN", "status_message": None, "tag": params.get("tag")}
+        return oid
+
+    def modify_order(self, **params):
+        self._record("modify_order", params)
+        self.live_orders[params["order_id"]]["quantity"] = params["quantity"]
+        return params["order_id"]
+
+    def cancel_order(self, **params):
+        self._record("cancel_order", params)
+        self.live_orders[params["order_id"]]["status"] = "CANCELLED"
+        return params["order_id"]
+
+    def orders(self):
+        self._record("orders")
+        return [dict(o) for o in getattr(self, "live_orders", {}).values()]
+
+    def positions(self):
+        self._record("positions")
+        net = {}
+        for o in getattr(self, "live_orders", {}).values():
+            if o["filled_quantity"]:
+                k = (o["exchange"], o["tradingsymbol"])
+                p = net.setdefault(k, {"exchange": k[0], "tradingsymbol": k[1], "product": o["product"],
+                                       "instrument_token": o["instrument_token"], "quantity": 0})
+                p["quantity"] += o["filled_quantity"] * (1 if o["transaction_type"] == "BUY" else -1)
+        return {"net": list(net.values()), "day": []}
+
+    def exchange_fill(self, order_id, qty, price):
+        """Simulate the exchange filling a live order; returns the Kite-style update."""
+        o = self.live_orders[order_id]
+        total = o["filled_quantity"] + qty
+        o["average_price"] = ((o["average_price"] * o["filled_quantity"]) + price * qty) / total
+        o["filled_quantity"] = total
+        o["status"] = "COMPLETE" if total == o["quantity"] else "OPEN"
+        return dict(o)
+
     def order_margins(self, params):
         self._record("order_margins", params)
         # roughly MIS 20%: price x quantity / 5

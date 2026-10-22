@@ -48,6 +48,7 @@ TAG_LETTER = {ENTRY: "E", TARGET: "T", STOPLOSS: "S", EXIT: "X"}
 
 # Flags that stop the program from placing or changing any order for a trade.
 BLOCKING_FLAGS = frozenset({"OVER_CLOSED", "MISMATCH"})
+MAX_UNMATCHED = 500
 
 
 class EngineError(Exception):
@@ -156,7 +157,11 @@ class TradeEngine:
         row = self._order(order_id)
         if row is None:
             if order_id:
+                # Kite streams every order in the account; keep only recent unknown ones,
+                # in case one is ours and beat place_order's reply.
                 self._unmatched[order_id] = data
+                while len(self._unmatched) > MAX_UNMATCHED:
+                    self._unmatched.pop(next(iter(self._unmatched)))
             return
         trade_id = row["trade_id"]
         if trade_id is None:  # square-off exit for a position this app did not open
@@ -189,7 +194,8 @@ class TradeEngine:
     async def poll(self) -> None:
         """Backup for dropped WebSocket updates: feed the broker's order book through handle_update."""
         live = {r[0] for r in self.conn.execute(
-            "SELECT order_id FROM orders WHERE status NOT IN ('COMPLETE', 'CANCELLED', 'REJECTED')")}
+            "SELECT order_id FROM orders WHERE status NOT IN ('COMPLETE', 'CANCELLED', 'REJECTED')"
+            " AND dry_run = ?", (int(self.broker.dry_run),))}
         if not live and not self._unmatched:
             return
         for o in await self.broker.orders():
@@ -489,8 +495,9 @@ class TradeEngine:
     def trades_view(self, since: str) -> list[dict[str, Any]]:
         """Trades for the Position Page: today's, plus anything still open from earlier."""
         rows = self.conn.execute(
-            "SELECT * FROM trades WHERE created_at >= ? OR status IN ('PENDING', 'PARTIAL', 'OPEN', 'OVER_CLOSED')"
-            " ORDER BY id DESC", (since,)).fetchall()
+            "SELECT * FROM trades WHERE dry_run = ? AND (created_at >= ?"
+            " OR status IN ('PENDING', 'PARTIAL', 'OPEN', 'OVER_CLOSED')) ORDER BY id DESC",
+            (int(self.broker.dry_run), since)).fetchall()
         out = []
         for t in rows:
             orders = self._orders(t["id"])

@@ -1,11 +1,10 @@
-"""Order placement. Stage 4 has only the DRY_RUN simulator.
+"""Order placement: DryRunBroker (simulated, the default) and LiveBroker (Kite).
 
 Every order is product MIS, variety regular (rule 1). Order requests from this
 process share one throttle that stays under Kite's 10 requests/second.
 
-There is deliberately no live implementation yet: live order code is written
-only after the user approves live mode (Stage 7). create_app refuses
-DRY_RUN=false until then.
+LiveBroker is constructed only when DRY_RUN=false is set in .env. Tests never
+call Kite's order endpoints (tests/conftest.py blocks them).
 """
 
 from __future__ import annotations
@@ -19,6 +18,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+from .kite_errors import ErrorKind, KiteCallError, classify
 from .throttle import RateLimiter
 
 log = logging.getLogger(__name__)
@@ -35,7 +35,10 @@ MARKET_PROTECTION = -1
 
 
 class BrokerError(Exception):
-    pass
+    def __init__(self, message: str, kind: ErrorKind | None = None, hint: str | None = None) -> None:
+        super().__init__(f"{message} — {hint}" if hint else message)
+        self.kind = kind
+        self.hint = hint
 
 
 def is_terminal(status: str | None) -> bool:
@@ -239,3 +242,119 @@ class DryRunBroker:
             asyncio.get_running_loop().call_soon(self.on_update, update)
         except RuntimeError:
             self.on_update(update)
+
+
+class LiveBroker:
+    """Real orders through Kite Connect. Same interface as DryRunBroker.
+
+    Order updates arrive from KiteTicker (deliver_update) and from the engine's
+    polling of orders(). Kite reports every order in the account; the engine
+    ignores the ones it does not know.
+    """
+
+    dry_run = False
+
+    def __init__(self, gateway: Any, now: Callable[[], datetime],
+                 limiter: RateLimiter | None = None) -> None:
+        self.gateway = gateway
+        self.kite = gateway.client_for_orders()
+        self.now = now
+        self.limiter = limiter or RateLimiter(*ORDER_LIMIT)
+        self.on_update: Callable[[dict[str, Any]], None] | None = None
+        self._known: dict[str, dict[str, Any]] = {}  # order_id -> variety/order_type/price/trigger
+
+    # ------------------------------------------------------------ order API
+
+    async def place_order(self, *, exchange: str, tradingsymbol: str, instrument_token: int | None,
+                          transaction_type: str, quantity: int, order_type: str,
+                          price: Decimal | None = None, trigger_price: Decimal | None = None,
+                          tag: str | None = None, market_protection: int | None = None) -> str:
+        if order_type not in ORDER_TYPES:
+            raise BrokerError(f"order_type {order_type!r} not supported")
+        if order_type == "MARKET" and market_protection is None:
+            raise BrokerError("market orders must carry market_protection")
+        params: dict[str, Any] = {
+            "variety": VARIETY, "exchange": exchange, "tradingsymbol": tradingsymbol,
+            "transaction_type": transaction_type, "quantity": int(quantity), "product": PRODUCT,
+            "order_type": order_type, "validity": "DAY", "tag": tag,
+        }
+        if order_type in ("LIMIT", "SL"):
+            params["price"] = float(price)
+        if order_type == "SL":
+            params["trigger_price"] = float(trigger_price)
+        if order_type == "MARKET":
+            params["market_protection"] = market_protection
+        log.info("LIVE place_order %s", params)
+        order_id = str(await self._call(self.kite.place_order, **params))
+        self._known[order_id] = {"variety": VARIETY, "order_type": order_type,
+                                 "price": params.get("price"), "trigger_price": params.get("trigger_price")}
+        log.info("LIVE order accepted %s", order_id)
+        return order_id
+
+    async def modify_order(self, order_id: str, *, quantity: int) -> None:
+        """Quantity-only resize of a protective leg; type and prices are re-sent unchanged."""
+        info = self._known.get(order_id) or await self._lookup(order_id)
+        params: dict[str, Any] = {"variety": info["variety"], "order_id": order_id, "quantity": int(quantity),
+                                  "order_type": info["order_type"]}
+        if info.get("price"):
+            params["price"] = info["price"]
+        if info.get("trigger_price"):
+            params["trigger_price"] = info["trigger_price"]
+        log.info("LIVE modify_order %s", params)
+        await self._call(self.kite.modify_order, **params)
+
+    async def cancel_order(self, order_id: str) -> None:
+        info = self._known.get(order_id) or await self._lookup(order_id)
+        log.info("LIVE cancel_order %s (variety %s)", order_id, info["variety"])
+        await self._call(self.kite.cancel_order, variety=info["variety"], order_id=order_id)
+
+    async def orders(self) -> list[dict[str, Any]]:
+        book = await self._read(self.gateway.orders)
+        for o in book:
+            self._known.setdefault(str(o["order_id"]), {
+                "variety": o.get("variety") or VARIETY, "order_type": o.get("order_type"),
+                "price": o.get("price"), "trigger_price": o.get("trigger_price")})
+        return book
+
+    async def positions(self) -> list[dict[str, Any]]:
+        data = await self._read(self.gateway.positions)
+        return [{"exchange": p["exchange"], "tradingsymbol": p["tradingsymbol"],
+                 "instrument_token": p.get("instrument_token"), "product": p.get("product"),
+                 "quantity": int(p.get("quantity") or 0)} for p in data.get("net", [])]
+
+    # ------------------------------------------------------------ updates
+
+    def deliver_update(self, data: dict[str, Any]) -> None:
+        """KiteTicker order update (already on the event loop)."""
+        if self.on_update and data.get("order_id"):
+            self.on_update(data)
+
+    def on_ticks(self, ticks: list[dict[str, Any]]) -> None:
+        """Live orders are matched by the exchange, not here."""
+
+    # ------------------------------------------------------------ helpers
+
+    async def _lookup(self, order_id: str) -> dict[str, Any]:
+        await self.orders()
+        info = self._known.get(order_id)
+        if info is None:
+            raise BrokerError(f"order {order_id} not found in the Kite order book")
+        return info
+
+    async def _read(self, fn: Callable[[], Any]) -> Any:
+        try:
+            return await fn()
+        except KiteCallError as err:
+            raise BrokerError(err.message, err.kind, err.hint) from err
+
+    async def _call(self, fn: Callable[..., Any], **params: Any) -> Any:
+        if not self.gateway.has_token:
+            raise BrokerError("Not logged in to Kite", ErrorKind.TOKEN, "Log in again.")
+        await self.limiter.acquire()
+        try:
+            return await asyncio.to_thread(fn, **params)
+        except Exception as exc:  # noqa: BLE001 - classified and re-raised for the engine/UI
+            err = classify(exc)
+            self.gateway._record_error(err)  # surfaces e.g. the static-IP banner in the status bar
+            log.error("LIVE %s failed: %s %s", getattr(fn, "__name__", fn), err.kind.value, err.message)
+            raise BrokerError(err.message, err.kind, err.hint) from exc

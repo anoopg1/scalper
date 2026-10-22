@@ -320,14 +320,6 @@ async def test_seed_prices_uses_rest_quote_for_missing_tokens(env):
 # ---------------------------------------------------------------- Stage 4
 
 
-def test_live_mode_is_refused_until_approved(tmp_path):
-    from kite_scalp.app import LiveModeNotApproved
-    settings = load_settings(env_file=tmp_path / "none", environ={"DB_PATH": str(tmp_path / "x"),
-                                                                  "DRY_RUN": "false"})
-    with pytest.raises(LiveModeNotApproved):
-        create_app(settings)
-
-
 def _ready(c):
     login(c)
     c.post("/api/instruments/refresh")
@@ -500,3 +492,55 @@ def test_mismatch_at_startup_blocks_entries_until_ack(env):
         assert r.status_code == 409 and "startup check" in r.json()["detail"]
         c.post("/api/reconcile/ack")
         assert c.post(f"/api/events/{ev['id']}/place").status_code == 201
+
+
+# ---------------------------------------------------------------- live mode (fake Kite only)
+
+
+@pytest.fixture
+def live_env(tmp_path):
+    (tmp_path / "indices.toml").write_text(INDICES_TOML)
+    settings = load_settings(
+        env_file=tmp_path / "none",
+        environ={"DB_PATH": str(tmp_path / "t.sqlite3"), "API_KEY": "k1", "API_SECRET": "s1",
+                 "INDICES_CONFIG": str(tmp_path / "indices.toml"), "DRY_RUN": "false"})
+    fakes = []
+    FakeTicker.instances.clear()
+
+    def factory(**kw):
+        fakes.append(FakeKite(**kw))
+        return fakes[-1]
+
+    app = create_app(settings, now=Clock(), kite_factory=factory, ticker_factory=FakeTicker,
+                     call_in_reactor=direct_call, csv_fetcher=fake_fetch, background_tasks=False)
+    return TestClient(app, follow_redirects=False), fakes
+
+
+def test_live_mode_end_to_end_with_fake_kite(live_env):
+    client, fakes = live_env
+    with client as c:
+        s = c.get("/api/status").json()
+        assert s["mode"] == "LIVE"
+        assert s["reconcile"]["status"] == "ERROR"          # no session yet: cannot check the broker
+        assert "startup check" in s["trading"]["entry_block"]
+        login(c)                                             # login re-runs the startup check
+        assert c.get("/api/reconcile").json()["status"] == "OK"
+        c.post("/api/instruments/refresh")
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        assert c.post(f"/api/events/{ev['id']}/place").status_code == 201
+        kite = fakes[0]
+        (entry,) = [a[0] for n, a in kite.calls if n == "place_order"]
+        assert (entry["product"], entry["order_type"], entry["variety"], entry["quantity"]) == ("MIS", "LIMIT", "regular", 41)
+
+        # the exchange fills the entry; Kite pushes the update over the ticker socket
+        kws = FakeTicker.instances[-1]
+        upd = kite.exchange_fill("KITE0001", 41, 1209.0)
+        kws.on_order_update(kws, upd)
+        state = c.app.state.s
+        c.portal.call(state.engine.wait_idle)
+        legs = [a[0] for n, a in kite.calls if n == "place_order"][1:]
+        assert {(p["order_type"], p["transaction_type"], p["quantity"]) for p in legs} == \
+            {("LIMIT", "SELL", 41), ("SL", "SELL", 41)}
+        assert c.post("/api/sim/fill", json={"order_id": "KITE0001", "quantity": 1}).status_code == 403
+        t = c.get("/api/trades").json()[0]
+        assert t["status"] == "OPEN" and t["dry_run"] is False

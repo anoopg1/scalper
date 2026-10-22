@@ -1,6 +1,9 @@
 """FastAPI app. Stage 6: login, read-only Kite calls, watchlists, indices, live prices,
 Event and Position pages with the trade engine, kill switch, auto square-off,
-startup reconciliation and the protection check. DRY_RUN only.
+startup reconciliation and the protection check.
+
+DRY_RUN=true (default) simulates every order. DRY_RUN=false sends real orders
+through broker.LiveBroker; the UI then shows a LIVE banner.
 
 Endpoints are async so all DB/state access stays on the event-loop thread.
 """
@@ -27,7 +30,7 @@ from . import constituents as cons
 from . import instruments as inst
 from . import events as evs
 from . import watchlists as wl
-from .broker import BrokerError, DryRunBroker
+from .broker import BrokerError, DryRunBroker, LiveBroker
 from .config import Settings
 from .db import open_db, schema_version
 from .engine import EngineError, TradeEngine
@@ -77,8 +80,6 @@ class SimFillBody(BaseModel):
     price: str | None = None
 
 
-class LiveModeNotApproved(RuntimeError):
-    pass
 
 
 class AppState:
@@ -103,7 +104,8 @@ class AppState:
             kite_factory=kite_factory, on_token_invalid=self._token_invalid,
         )
         self.prices = PriceHub()
-        self.broker = DryRunBroker(self.db, now)
+        self.broker: DryRunBroker | LiveBroker = (
+            DryRunBroker(self.db, now) if settings.dry_run else LiveBroker(self.gateway, now))
         self.engine = TradeEngine(self.db, self.broker, now, notify=self.notify_trades)
         self.squareoff = SquareOff(self.db, self.broker, self.engine, now, settings.auto_squareoff_time,
                                    notify=self.notify_trades)
@@ -112,6 +114,8 @@ class AppState:
         self._notify_pending = False
         self.ticker = TickerService(self._on_ticks, now,
                                     ticker_factory=ticker_factory, call_in_reactor=call_in_reactor)
+        if isinstance(self.broker, LiveBroker):
+            self.ticker.on_order_update = self.broker.deliver_update  # Kite order updates over the socket
         self.index_config = cons.load_index_config(settings.indices_config)
         self.csv_fetcher = csv_fetcher
         self.constituents_dir = settings.db_path.parent / "constituents"
@@ -219,6 +223,8 @@ class AppState:
         log.info("Logged in to Kite as %s; token valid until %s",
                  self.session.user_id, self.session.expires_at.isoformat())
         self.ensure_ticker(restart=True)
+        if self.reconciler.report["status"] in ("PENDING", "ERROR"):
+            await self.reconciler.run()  # LIVE: the startup check needs a session
         self.spawn(self._refresh_quietly())
 
     def logout(self) -> None:
@@ -373,11 +379,6 @@ def create_app(
     background_tasks: bool = True,
 ) -> FastAPI:
     now = now or (lambda: datetime.now(settings.timezone))
-
-    if not settings.dry_run:
-        raise LiveModeNotApproved(
-            "DRY_RUN=false: live order code is not available until you approve live mode (Stage 7). "
-            "Set DRY_RUN=true.")
 
     async def order_poll_loop(state: AppState) -> None:
         """Backup for dropped order updates."""

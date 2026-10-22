@@ -209,6 +209,7 @@
           border: 1px solid var(--down); background: var(--down); color: #fff; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
   .kill:hover { filter: brightness(1.1); }
   .kill:disabled { opacity: .6; cursor: progress; }
+  #live-banner { background: var(--live); color: #fff; font-weight: 700; letter-spacing: .03em; justify-content: center; }
   #halt-banner { background: color-mix(in srgb, var(--down) 12%, var(--panel)); }
   #halt-banner.info { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
   .run-status { font-weight: 700; }
@@ -319,6 +320,7 @@
   </div>
 </header>
 
+<div class="banner" id="live-banner">LIVE — real orders are sent to the exchange</div>
 <div class="banner" id="login-banner">
   <strong>Kite login needed</strong>
   <a class="btn primary" href="/login">Log in with Kite</a>
@@ -1325,6 +1327,7 @@ async function refreshStatus() {
   m.textContent = s.mode === "LIVE" ? "LIVE" : "DRY RUN";
   m.className = "mode " + (s.mode === "LIVE" ? "live" : "dry");
   m.title = s.mode === "LIVE" ? "Real orders will be placed" : "Orders are simulated; nothing is sent to the exchange";
+  $("live-banner").classList.toggle("show", s.mode === "LIVE");
 
   const exp = s.token_expires_at ? new Date(s.token_expires_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
   setChip("c-login", !s.login_needed, s.login_needed ? (s.has_credentials ? "Login needed" : "API_KEY / API_SECRET missing in .env") : `Logged in · token valid until ${exp}`);

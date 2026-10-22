@@ -57,7 +57,8 @@ class Reconciler:
     async def run(self) -> dict[str, Any]:
         try:
             book = {o["order_id"]: o for o in await self.broker.orders()}
-            ours = {r["order_id"]: r for r in self.conn.execute("SELECT * FROM orders")}
+            ours = {r["order_id"]: r for r in self.conn.execute(
+                "SELECT * FROM orders WHERE dry_run = ?", (int(self.broker.dry_run),))}
             items: list[dict[str, Any]] = []
 
             # 1. Rebuild state from the broker's view of our orders.

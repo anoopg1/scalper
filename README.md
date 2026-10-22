@@ -3,9 +3,9 @@
 Manual intraday scalping UI for NSE equities and index F&O on Zerodha Kite Connect.
 Entries happen only when you click Buy/Sell. All orders are MIS. Fixed 5x leverage.
 
-**Status: Stage 6 of 7 — ready for your review.** Watchlist, Event and Position pages,
-trade engine, kill switch, auto square-off, startup reconciliation and the protection banner,
-all in **DRY_RUN only**. Live mode (Stage 7) needs your approval. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
+**Status: Phase 1 complete.** Watchlist, Event and Position pages, trade engine, kill switch,
+auto square-off, startup reconciliation and the protection banner. DRY_RUN (simulated) is the
+default. Live order code exists but runs only when you set `DRY_RUN=false`; see **Going live**. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
 live mode is approved (Stage 7).
 
 ## Setup
@@ -124,6 +124,34 @@ Options are disabled in Phase 1 (NSE stocks and NFO futures only).
   than 3 seconds, a red **Protection not confirmed** banner lists the problems on the Position
   Page, and a red dot appears on the Positions tab. Causes include a missing or wrongly sized
   leg, a flagged trade, a position not opened by this app, or positions that can't be read.
+
+## Going live
+
+Live mode sends real orders through Kite. It runs only when you set `DRY_RUN=false` in `.env`
+yourself; the app never changes that setting. When live, a red **LIVE** banner spans the top of
+the page.
+
+What changes in live mode:
+- Orders are placed, modified and cancelled through Kite: MIS, variety regular, validity DAY,
+  tags `ks<trade><E|T|S|X>`. Market exits carry `market_protection=-1`.
+- Order updates come from KiteTicker's order stream, with a poll of the order book every 3 s
+  as backup.
+- The startup check needs a Kite session. Entries stay blocked until you log in and the check
+  passes.
+- **Sim fill** is disabled. DRY_RUN trades are kept separately and don't appear in live mode.
+
+**First live session, with 1 share of a liquid stock:**
+1. Set `DRY_RUN=false`, restart, log in. Confirm the LIVE banner and that the startup check is
+   consistent.
+2. Place a 1-share long. Confirm in Kite web that the entry is MIS LIMIT with tag `ks…E`.
+3. When it fills, confirm that both the target (LIMIT) and the stop-loss (SL) appear in Kite.
+   **This is the key check: Zerodha must accept two open exit orders for one share.** If one is
+   rejected, the trade is flagged UNPROTECTED and the red banner shows the reason.
+4. Run the kill switch. Confirm both legs are cancelled and the share is sold at market.
+5. If any request is rejected for an unregistered IP, the red error banner shows Kite's exact
+   message. Note it, so the static-IP detection can be matched to it.
+
+Switch back to `DRY_RUN=true` at any time; live trades stay recorded in the database.
 
 ## Test
 

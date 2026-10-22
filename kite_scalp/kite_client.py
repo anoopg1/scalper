@@ -1,7 +1,8 @@
 """Read-only async gateway to Kite Connect.
 
-Exposes no place/modify/cancel methods. Order calls arrive in Stage 4 in a
-separate module behind DRY_RUN.
+Exposes no place/modify/cancel methods. Order calls live in broker.LiveBroker,
+which is only constructed when DRY_RUN=false; it gets the client through
+client_for_orders().
 
 The kiteconnect library is blocking, so each call runs in a worker thread.
 Results come back to the event loop; callers do all state/DB work there.
@@ -99,6 +100,17 @@ class KiteGateway:
     async def quote(self, keys: list[str]) -> dict[str, Any]:
         """Full quote. Max 500 keys."""
         return await self._call(self._quote_limiter, self._kite.quote, *keys)
+
+    async def orders(self) -> list[dict[str, Any]]:
+        """Today's order book for the whole account."""
+        return await self._call(self._general_limiter, self._kite.orders)
+
+    async def positions(self) -> dict[str, Any]:
+        return await self._call(self._general_limiter, self._kite.positions)
+
+    def client_for_orders(self) -> Any:
+        """The underlying KiteConnect client, for broker.LiveBroker only."""
+        return self._kite
 
     async def order_margins(self, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Margin required for hypothetical orders. Calculation only; places nothing."""

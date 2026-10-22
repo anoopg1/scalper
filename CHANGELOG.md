@@ -2,6 +2,19 @@
 
 Decisions not specified in the original brief.
 
+## Live broker — 2026-10-22 (approved: write it, keep it off)
+
+- `LiveBroker` (in `broker.py`) has the same interface as the simulator. It runs only when `DRY_RUN=false` is set in `.env`; the app never changes that.
+- It places orders via Kite `place_order` (MIS, variety regular, validity DAY). LIMIT and SL orders send prices as floats; MARKET orders send `market_protection=-1` and no price.
+- Leg resizing uses `modify_order` with quantity and re-sends the order type and prices unchanged, so Kite gets a complete request.
+- `cancel_order` uses the order's own variety from the order book, so manual AMO/CO orders can be cancelled by the kill switch.
+- Kite errors become a classified `BrokerError`. A static-IP rejection carries the diagnostic hint and also shows in the status bar banner.
+- Order updates come from KiteTicker's `on_order_update` (hopped onto the event loop), with a poll every 3 s as backup. Updates for unknown orders are kept, at most 500, in case one beats `place_order`'s reply.
+- DRY_RUN and live state are kept apart by the `dry_run` column. Polling, reconciliation and the Position Page only look at the current mode.
+- In live mode, the startup check runs again after login when it couldn't run without a session.
+- A full-width red LIVE banner shows whenever `DRY_RUN=false`.
+- Tests use a fake Kite client. `tests/conftest.py` still blocks the real `KiteConnect` order methods and `KiteTicker.connect`.
+
 ## Stage 6 — 2026-10-22
 
 - Reconciliation runs at startup, before the app serves any request, and on demand via Re-check.
