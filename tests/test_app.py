@@ -8,7 +8,8 @@ from kiteconnect import exceptions as kex
 
 from kite_scalp.app import create_app
 from kite_scalp.config import load_settings
-from tests.fakes import FakeKite
+from kite_scalp.db import MIGRATIONS
+from tests.fakes import NIFTY50_CSV, FakeKite, FakeTicker, direct_call
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -21,21 +22,45 @@ class Clock:
         return self.t
 
 
+INDICES_TOML = """
+refresh_days = 7
+[[index]]
+name = "NIFTY 50"
+kite_symbol = "NIFTY 50"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_nifty50list.csv"
+[[index]]
+name = "NIFTY AUTO"
+kite_symbol = "NIFTY AUTO"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyautolist.csv"
+"""
+
+
+def fake_fetch(url):
+    if url.endswith("ind_nifty50list.csv"):
+        return NIFTY50_CSV
+    return "<!DOCTYPE html><html>not found</html>"
+
+
 @pytest.fixture
 def env(tmp_path):
+    (tmp_path / "indices.toml").write_text(INDICES_TOML)
     settings = load_settings(
         env_file=tmp_path / "none",
-        environ={"DB_PATH": str(tmp_path / "t.sqlite3"), "API_KEY": "k1", "API_SECRET": "s1"},
+        environ={"DB_PATH": str(tmp_path / "t.sqlite3"), "API_KEY": "k1", "API_SECRET": "s1",
+                 "INDICES_CONFIG": str(tmp_path / "indices.toml")},
     )
     clock = Clock()
     fakes = []
+    FakeTicker.instances.clear()
 
     def factory(**kw):
         fakes.append(FakeKite(**kw))
         return fakes[-1]
 
     def client():
-        app = create_app(settings, now=clock, kite_factory=factory, background_tasks=False)
+        app = create_app(settings, now=clock, kite_factory=factory, ticker_factory=FakeTicker,
+                         call_in_reactor=direct_call, csv_fetcher=fake_fetch,
+                         background_tasks=False)
         return TestClient(app, follow_redirects=False)
 
     return settings, clock, fakes, client
@@ -51,7 +76,7 @@ def test_health_reports_mode_without_secrets(env):
     _, _, _, client = env
     with client() as c:
         body = c.get("/api/health").json()
-        assert body["dry_run"] is True and body["schema_version"] == 1
+        assert body["dry_run"] is True and body["schema_version"] == len(MIGRATIONS)
         assert "s1" not in str(body)
         assert c.get("/").status_code == 200
 
@@ -71,7 +96,9 @@ def test_login_redirects_to_kite(env):
 
 def test_login_needs_credentials(tmp_path):
     settings = load_settings(env_file=tmp_path / "none", environ={"DB_PATH": str(tmp_path / "x")})
-    with TestClient(create_app(settings, kite_factory=FakeKite, background_tasks=False)) as c:
+    app = create_app(settings, kite_factory=FakeKite, ticker_factory=FakeTicker,
+                     call_in_reactor=direct_call, csv_fetcher=fake_fetch, background_tasks=False)
+    with TestClient(app) as c:
         assert c.get("/login").status_code == 400
         assert c.get("/api/status").json()["has_credentials"] is False
 
@@ -177,3 +204,114 @@ def test_instrument_refresh_and_search(env):
         hits = c.get("/api/instruments/search?q=RELI").json()
         assert hits[0]["key"] == "NSE:RELIANCE" and hits[0]["tick_size"] == "0.1"
         assert c.get("/api/instruments/search?q=x&exchange=MCX").status_code == 400
+
+
+# ---------------------------------------------------------------- Stage 3
+
+
+def test_ticker_follows_login_and_logout(env):
+    _, _, _, client = env
+    with client() as c:
+        assert FakeTicker.instances == []  # no token, no socket
+        login(c)
+        kws = FakeTicker.instances[-1]
+        assert kws.access_token == "access-req1" and kws.connect_calls == 1
+        assert c.get("/api/status").json()["websocket"]["connected"] is False
+        c.post("/api/logout")
+        assert kws.closed
+
+
+def test_persisted_token_starts_ticker_on_startup(env):
+    _, _, _, client = env
+    with client() as c:
+        login(c)
+    FakeTicker.instances.clear()
+    with client():
+        assert FakeTicker.instances[-1].access_token == "access-req1"
+
+
+def test_watchlist_crud_endpoints(env):
+    _, _, _, client = env
+    with client() as c:
+        login(c)
+        c.post("/api/instruments/refresh")
+        wid = c.post("/api/watchlists", json={"name": "Morning"}).json()["id"]
+        assert c.post("/api/watchlists", json={"name": "morning"}).status_code == 409
+        assert c.post("/api/watchlists", json={"name": " "}).status_code == 400
+        assert c.patch(f"/api/watchlists/{wid}", json={"name": "Open"}).status_code == 200
+        item = c.post(f"/api/watchlists/{wid}/items",
+                      json={"exchange": "NFO", "tradingsymbol": "NIFTY26OCTFUT"}).json()["id"]
+        assert c.post(f"/api/watchlists/{wid}/items",
+                      json={"exchange": "NSE", "tradingsymbol": "ZZZ"}).status_code == 404
+        (w,) = c.get("/api/watchlists").json()
+        assert w["name"] == "Open" and w["items"][0]["key"] == "NFO:NIFTY26OCTFUT"
+        assert c.delete(f"/api/watchlists/{wid}/items/{item}").status_code == 204
+        assert c.delete(f"/api/watchlists/{wid}").status_code == 204
+        assert c.get("/api/watchlists").json() == []
+        assert c.delete(f"/api/watchlists/{wid}").status_code == 404
+
+
+def test_watchlist_changes_update_ticker_subscriptions(env):
+    _, _, _, client = env
+    with client() as c:
+        login(c)
+        c.post("/api/instruments/refresh")
+        kws = FakeTicker.instances[-1]
+        kws.fire_connect()
+        wid = c.post("/api/watchlists", json={"name": "W"}).json()["id"]
+        kws.sent.clear()
+        item = c.post(f"/api/watchlists/{wid}/items",
+                      json={"exchange": "NFO", "tradingsymbol": "NIFTY26OCTFUT"}).json()["id"]
+        assert ("subscribe", [9000001]) in kws.sent
+        c.delete(f"/api/watchlists/{wid}/items/{item}")
+        assert ("unsubscribe", [9000001]) in kws.sent
+
+
+def test_indices_refresh_and_view(env):
+    _, _, _, client = env
+    with client() as c:
+        login(c)
+        c.post("/api/instruments/refresh")
+        result = c.post("/api/indices/refresh").json()
+        assert result["NIFTY 50"] == 3
+        assert "not a constituent CSV" in result["NIFTY AUTO"]["error"]
+        n50, auto = c.get("/api/indices").json()
+        assert n50["instrument_token"] == 256265
+        assert [m["symbol"] for m in n50["constituents"]] == ["INFY", "NOTINKITE", "RELIANCE"]
+        assert n50["constituents"][1]["instrument_token"] is None
+        assert auto["constituents"] == [] and "not a constituent CSV" in auto["error"]
+
+
+def test_raw_csv_is_kept_for_audit(env):
+    settings, _, _, client = env
+    with client() as c:
+        c.post("/api/indices/refresh")
+    saved = settings.db_path.parent / "constituents" / "ind_nifty50list.csv"
+    assert saved.read_text(encoding="utf-8") == NIFTY50_CSV
+
+
+def test_browser_websocket_gets_snapshot_and_ticks(env):
+    _, _, _, client = env
+    with client() as c:
+        login(c)
+        state = c.app.state.s
+        state.prices.update_from_ticks([{"instrument_token": 408065, "last_price": 1500.0,
+                                         "ohlc": {"close": 1485.0}}])
+        with c.websocket_connect("/ws") as ws:
+            snap = ws.receive_json()
+            assert snap["type"] == "prices"
+            assert snap["data"]["408065"]["ltp"] == 1500.0
+            assert snap["data"]["408065"]["change"] == pytest.approx(1.0101, rel=1e-3)
+
+
+async def test_seed_prices_uses_rest_quote_for_missing_tokens(env):
+    _, _, fakes, client = env
+    with client() as c:
+        login(c)
+        c.post("/api/instruments/refresh")
+        c.post("/api/indices/refresh")
+        state = c.app.state.s
+        c.portal.call(state.seed_prices)
+        quoted = [args for name, args in fakes[0].calls if name == "quote"]
+        assert quoted and {"NSE:NIFTY 50", "NSE:INFY", "NSE:RELIANCE"} <= set(quoted[-1])
+        assert state.prices.missing({256265, 408065, 738561}) == set()

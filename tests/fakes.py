@@ -64,10 +64,84 @@ class FakeKite:
         self._record("ltp", *keys)
         return {k: {"instrument_token": 1, "last_price": 100.0} for k in keys}
 
+    def _token(self, key):
+        exchange, _, symbol = key.partition(":")
+        for row in self.instrument_rows.get(exchange, []):
+            if row["tradingsymbol"] == symbol:
+                return row["instrument_token"]
+        return 1
+
     def quote(self, *keys):
         self._record("quote", *keys)
-        return {k: {"instrument_token": 1, "last_price": 100.0, "depth": {}} for k in keys}
+        return {k: {"instrument_token": self._token(k), "last_price": 100.0,
+                    "ohlc": {"close": 99.0}, "depth": {}} for k in keys}
 
     def order_margins(self, params):
         self._record("order_margins", params)
         return [{"total": 1000.0} for _ in params]
+
+
+class FakeWs:
+    MODE_QUOTE = "quote"
+
+    def __init__(self):
+        self.sent = []
+        self.connected = True
+
+    def subscribe(self, tokens):
+        self.sent.append(("subscribe", sorted(tokens)))
+
+    def unsubscribe(self, tokens):
+        self.sent.append(("unsubscribe", sorted(tokens)))
+
+    def set_mode(self, mode, tokens):
+        self.sent.append(("mode", mode, sorted(tokens)))
+
+    def is_connected(self):
+        return self.connected
+
+
+class FakeTicker(FakeWs):
+    """Stands in for KiteTicker. Tests fire its callbacks as the reactor would."""
+
+    instances = []
+
+    def __init__(self, api_key, access_token):
+        super().__init__()
+        self.api_key = api_key
+        self.access_token = access_token
+        self.connect_calls = 0
+        self.closed = False
+        self.connected = False
+        FakeTicker.instances.append(self)
+
+    def connect(self, threaded=False):
+        self.connect_calls += 1
+
+    def close(self):
+        self.closed = True
+        self.connected = False
+
+    # helpers that simulate reactor-thread events
+    def fire_connect(self):
+        self.connected = True
+        self.on_connect(self, {})
+
+    def fire_ticks(self, ticks):
+        self.on_ticks(self, ticks)
+
+    def fire_close(self, code=1006, reason="gone"):
+        self.connected = False
+        self.on_close(self, code, reason)
+
+
+def direct_call(fn, *args):
+    fn(*args)
+
+
+NIFTY50_CSV = (
+    "﻿Company Name,Industry,Symbol,Series,ISIN Code\n"
+    "Infosys Ltd.,Information Technology,INFY,EQ,INE009A01021\n"
+    "Reliance Industries Ltd.,Oil Gas & Consumable Fuels,RELIANCE,EQ,INE002A01018\n"
+    "Missing Co.,Services,NOTINKITE,EQ,INE000000000\n"
+)

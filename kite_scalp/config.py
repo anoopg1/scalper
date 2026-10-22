@@ -30,6 +30,7 @@ class Settings:
     host: str
     port: int
     db_path: Path
+    indices_config: Path
     log_dir: Path
     log_level: str
 
@@ -112,6 +113,7 @@ def load_settings(env_file: Path | None = None, environ: dict[str, str] | None =
         host=get("HOST", "127.0.0.1"),
         port=port,
         db_path=_resolve(get("DB_PATH", "data/kite_scalp.sqlite3")),
+        indices_config=_resolve(get("INDICES_CONFIG", "config/indices.toml")),
         log_dir=_resolve(get("LOG_DIR", "logs")),
         log_level=get("LOG_LEVEL", "INFO").upper(),
     )

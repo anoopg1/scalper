@@ -2,6 +2,30 @@
 
 Decisions not specified in the original brief.
 
+## Stage 3 — 2026-10-22
+
+- Indices: NIFTY 50 plus 17 NSE sectoral indices (Auto, Bank, Chemicals, Consumer Durables, Financial Services, Fin Services 25/50, Fin Services ex-Bank, FMCG, Healthcare, IT, Media, Metal, Oil & Gas, Pharma, Private Bank, PSU Bank, Realty). This follows your earlier "all sectoral" choice. The mid/small-cap sectoral variants are left out.
+- Constituent CSV URLs are listed one by one in config/indices.toml because niftyindices.com file names follow no pattern. A wrong URL returns an HTML page with status 200, so the loader checks the CSV header rather than the HTTP status.
+- niftyindices.com needs a browser-like User-Agent. Downloads are sent with one.
+- Constituents re-download when older than 7 days (`refresh_days`). A failed download keeps the previous list.
+- Constituents are matched to Kite instruments by NSE symbol. Any without a match are shown as "not in Kite".
+- One Twisted reactor thread serves the whole process, and each login creates a new KiteTicker on it. Calls into the ticker go through `reactor.callFromThread`. Callbacks come back to asyncio via `call_soon_threadsafe` and are ignored if they come from a replaced ticker.
+- The ticker subscribes in quote mode to every index, every constituent and every watchlist item (232 instruments today; Kite allows 3000 per connection). Watchlist changes subscribe or unsubscribe only the difference.
+- % change = (LTP − previous close) / previous close, computed locally from the tick's or quote's close. Before 9:15 it reads 0.00% because Kite's LTP equals the close.
+- Prices the ticker hasn't sent yet are filled once from the REST quote endpoint (up to 500 per call, 1 per second).
+- Browser price pushes are batched every 250 ms.
+- Watchlist names are unique regardless of case, collapse repeated spaces, and are limited to 50 characters. The same instrument may appear in several watchlists, but only once in each.
+- Pages are tabs on one local page (Watchlist, Event, Positions, Diagnostics). The Stage 2 panels moved to Diagnostics.
+- UI redesign:
+  - a sidebar lists watchlists and indices, each index with its live price;
+  - the main pane shows one table with a filter box and sortable columns;
+  - row actions appear on hover;
+  - "+ Watchlist" opens a menu of your watchlists;
+  - success and error messages appear as short pop-up notices;
+  - a light/dark theme follows the system and can be toggled;
+  - the layout fits phone width.
+- `requests` is pinned in requirements.txt because the code now imports it directly.
+
 ## Stage 2 — 2026-10-22
 
 - Login: `/login` redirects to Kite, and `/login/callback` exchanges the request token. You can also paste a request token by hand.

@@ -131,6 +131,27 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX audit_ts ON audit_log(ts);
     """,
+    # 2: index constituents (source: config/indices.toml -> niftyindices.com CSVs)
+    """
+    CREATE TABLE index_constituents (
+        index_symbol  TEXT NOT NULL,             -- Kite tradingsymbol of the index
+        symbol        TEXT NOT NULL,             -- NSE symbol of the member stock
+        company       TEXT,
+        industry      TEXT,
+        series        TEXT,
+        isin          TEXT,
+        sort_order    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (index_symbol, symbol)
+    );
+
+    CREATE TABLE index_fetch (
+        index_symbol   TEXT PRIMARY KEY,
+        fetched_at     TEXT,                     -- last successful download
+        row_count      INTEGER,
+        last_error     TEXT,                     -- cleared on success
+        last_error_at  TEXT
+    );
+    """,
 ]
 
 

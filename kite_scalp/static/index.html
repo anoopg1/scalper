@@ -5,106 +5,707 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kite-scalp</title>
 <style>
-  :root { --bg: #f6f7f9; --card: #fff; --fg: #1d2330; --muted: #667085; --line: #e3e6eb;
-          --ok: #1b7f3b; --bad: #c62828; --warn: #b26a00; --dry: #2d6cdf; }
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f9fafb; --fg: #1a1f2b; --muted: #6b7280; --faint: #9ca3af;
+    --line: #e5e7eb; --hover: #f3f4f6; --sel: #eef4ff; --sel-line: #2563eb;
+    --accent: #2563eb; --up: #15803d; --down: #dc2626; --warn: #b45309;
+    --up-bg: rgba(21,128,61,.12); --down-bg: rgba(220,38,38,.12);
+    --dry: #2563eb; --live: #dc2626; --shadow: 0 8px 24px rgba(15,23,42,.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1218; --panel: #161a22; --panel-2: #1b2029; --fg: #e5e7eb; --muted: #9ca3af; --faint: #6b7280;
+      --line: #262c37; --hover: #1f2530; --sel: #1d2a44; --sel-line: #60a5fa;
+      --accent: #60a5fa; --up: #4ade80; --down: #f87171; --warn: #fbbf24;
+      --up-bg: rgba(74,222,128,.14); --down-bg: rgba(248,113,113,.14); --shadow: 0 8px 24px rgba(0,0,0,.5);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1218; --panel: #161a22; --panel-2: #1b2029; --fg: #e5e7eb; --muted: #9ca3af; --faint: #6b7280;
+    --line: #262c37; --hover: #1f2530; --sel: #1d2a44; --sel-line: #60a5fa;
+    --accent: #60a5fa; --up: #4ade80; --down: #f87171; --warn: #fbbf24;
+    --up-bg: rgba(74,222,128,.14); --down-bg: rgba(248,113,113,.14); --shadow: 0 8px 24px rgba(0,0,0,.5);
+  }
   * { box-sizing: border-box; }
-  body { font: 14px system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--fg); }
-  #mode { padding: 6px 16px; font-weight: 700; letter-spacing: .04em; color: #fff; }
-  #mode.dry { background: var(--dry); }
-  #mode.live { background: var(--bad); }
-  #bar { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 8px 16px; background: var(--card);
-         border-bottom: 1px solid var(--line); align-items: center; }
-  .pill { display: inline-flex; align-items: center; gap: 6px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
-  #login-banner { display: none; padding: 10px 16px; background: #fff4e5; border-bottom: 1px solid #f5d6a8; }
-  #login-banner a.btn { margin-left: 8px; }
-  #err-banner { display: none; padding: 10px 16px; background: #fdecea; color: var(--bad);
-                border-bottom: 1px solid #f5c2c0; white-space: pre-wrap; }
-  main { padding: 16px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
-  input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
-  button, a.btn { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
-                  background: #f0f2f5; color: inherit; cursor: pointer; text-decoration: none; }
-  .row { display: flex; gap: 8px; margin-bottom: 8px; }
-  .row input { flex: 1; }
-  pre { margin: 0; font-size: 12px; max-height: 280px; overflow: auto; background: #f7f8fa;
-        padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display: flex; flex-direction: column; }
+  button, input { font: inherit; color: inherit; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .muted { color: var(--muted); }
+  .up { color: var(--up); } .down { color: var(--down); }
+  svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------------------------------------------------------- header */
+  header { display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 48px; background: var(--panel);
+           border-bottom: 1px solid var(--line); flex: none; }
+  .brand { font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+  .mode { font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 3px 8px; border-radius: 999px; color: #fff; white-space: nowrap; }
+  .mode.dry { background: var(--dry); } .mode.live { background: var(--live); }
+  nav { display: flex; gap: 2px; height: 100%; overflow-x: auto; scrollbar-width: none; }
+  nav a { display: flex; align-items: center; padding: 0 12px; color: var(--muted); text-decoration: none; white-space: nowrap;
+          border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  nav a:hover { color: var(--fg); }
+  nav a.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+  nav a .soon { font-size: 10px; color: var(--faint); margin-left: 4px; }
+  .spacer { flex: 1; }
+  .status { display: flex; gap: 12px; align-items: center; font-size: 12px; color: var(--muted); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: default; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.ok { background: var(--up); } .dot.bad { background: var(--down); } .dot.warn { background: var(--warn); }
+  .user { font-size: 12px; color: var(--muted); white-space: nowrap; border-left: 1px solid var(--line); padding-left: 12px; }
+  .user strong { color: var(--fg); font-weight: 600; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px;
+              border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; padding: 0; }
+  .icon-btn:hover { background: var(--hover); color: var(--fg); }
+  .icon-btn:disabled { opacity: .35; cursor: not-allowed; background: none; }
+
+  /* ---------------------------------------------------------- banners & toasts */
+  .banner { display: none; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); flex: none; }
+  .banner.show { display: flex; }
+  #login-banner { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
+  #err-banner { background: color-mix(in srgb, var(--down) 12%, var(--panel)); color: var(--down); white-space: pre-wrap; }
+  #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+  .toast { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); box-shadow: var(--shadow);
+           padding: 10px 14px; border-radius: 8px; max-width: 360px; animation: in .15s ease-out; }
+  .toast.err { border-left-color: var(--down); }
+  @keyframes in { from { transform: translateY(6px); opacity: 0; } }
+
+  /* ---------------------------------------------------------- buttons & inputs */
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line);
+         background: var(--panel); cursor: pointer; white-space: nowrap; text-decoration: none; color: var(--fg); }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .field { display: flex; align-items: center; gap: 6px; padding: 0 10px; height: 34px; border: 1px solid var(--line); border-radius: 6px;
+           background: var(--panel); color: var(--muted); min-width: 0; }
+  .field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+  .field input { border: none; outline: none; background: none; flex: 1; min-width: 0; color: var(--fg); height: 100%; }
+
+  /* ---------------------------------------------------------- views */
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .view { display: none; flex: 1; min-height: 0; }
+  .view.active { display: flex; }
+
+  /* watchlist view: sidebar + table */
+  #v-watchlist { display: none; }
+  #v-watchlist.active { display: grid; grid-template-columns: 330px minmax(0, 1fr); }
+  .side { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; min-height: 0; }
+  .side h3 { display: flex; align-items: center; justify-content: space-between; margin: 0; padding: 14px 12px 6px 16px;
+             font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .side-item { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 7px 16px;
+               cursor: pointer; border-left: 3px solid transparent; }
+  .side-item:hover { background: var(--hover); }
+  .side-item.sel { background: var(--sel); border-left-color: var(--sel-line); }
+  .side-item .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-item .count { font-size: 12px; color: var(--faint); }
+  .side-item .ltp { font-size: 13px; }
+  .side-item .chg { font-size: 12px; min-width: 58px; }
+  .side-empty { padding: 4px 16px 10px; color: var(--muted); font-size: 13px; }
+  .new-wl { padding: 4px 12px 10px 16px; display: none; gap: 6px; }
+  .new-wl.show { display: flex; }
+
+  .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .pane-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 20px; background: var(--panel);
+               border-bottom: 1px solid var(--line); }
+  .title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
+  .title h1 { font-size: 18px; margin: 0; font-weight: 650; }
+  .title .big { font-size: 18px; font-weight: 600; }
+  .title .sub { font-size: 12px; color: var(--muted); }
+  .title input.rename { font-size: 18px; font-weight: 650; border: 1px solid var(--accent); border-radius: 6px; padding: 2px 6px;
+                        background: var(--panel); outline: none; width: 260px; }
+  .pane-tools { display: flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+  .pane-tools .field { width: 220px; }
+  .add-box { position: relative; }
+  .add-box .field { width: 300px; }
+  .results { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); background: var(--panel); border: 1px solid var(--line);
+             border-radius: 8px; box-shadow: var(--shadow); max-height: 340px; overflow: auto; display: none; }
+  .results.show { display: block; }
+  .results .r { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 12px; cursor: pointer; }
+  .results .r:hover, .results .r.act { background: var(--hover); }
+  .results .r small { color: var(--muted); grid-column: 1 / -1; font-size: 12px; }
+  .results .none { padding: 10px 12px; color: var(--muted); }
+
+  .table-wrap { flex: 1; overflow: auto; min-height: 0; }
+  table.q { width: 100%; border-collapse: collapse; }
+  table.q th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); color: var(--muted); font-size: 12px; font-weight: 500;
+               text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; user-select: none; white-space: nowrap; }
+  table.q th.num { text-align: right; }
+  table.q th.nosort { cursor: default; }
+  table.q th .arrow { color: var(--accent); margin-left: 3px; }
+  table.q td { padding: 7px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.q tbody tr:hover { background: var(--hover); }
+  table.q th:first-child, table.q td:first-child { padding-left: 20px; }
+  table.q th:last-child, table.q td:last-child { padding-right: 20px; }
+  .sym { font-weight: 600; }
+  .sym .ex { font-size: 10px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
+  .co { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+  td.ind { color: var(--muted); font-size: 13px; }
+  td.acts { width: 1%; white-space: nowrap; text-align: right; }
+  .acts-in { display: inline-flex; gap: 4px; opacity: 0; transition: opacity .1s; }
+  tr:hover .acts-in, .acts-in:focus-within, .acts-in.pinned { opacity: 1; }
+  @media (hover: none) { .acts-in { opacity: 1; } }
+  .act-btn { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line);
+             background: var(--panel); cursor: pointer; font-size: 12px; white-space: nowrap; color: var(--fg); }
+  .act-btn:hover { background: var(--hover); }
+  .act-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .act-btn.danger:hover { color: var(--down); border-color: var(--down); }
+  .flash-up { animation: fu .8s ease-out; } .flash-down { animation: fd .8s ease-out; }
+  @keyframes fu { from { background: var(--up-bg); } } @keyframes fd { from { background: var(--down-bg); } }
+  .empty { padding: 48px 20px; text-align: center; color: var(--muted); }
+  .empty .btn { margin-top: 12px; }
+  .note-err { color: var(--down); font-size: 12px; }
+
+  .menu { position: fixed; z-index: 40; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+          box-shadow: var(--shadow); padding: 4px; }
+  .menu .mh { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 10px 4px; }
+  .menu button { display: flex; width: 100%; justify-content: space-between; gap: 12px; padding: 7px 10px; border: none; background: none;
+                 border-radius: 6px; cursor: pointer; text-align: left; }
+  .menu button:hover:not(:disabled) { background: var(--hover); }
+  .menu button:disabled { color: var(--muted); cursor: default; }
+
+  /* placeholder & diagnostics */
+  .placeholder { margin: auto; text-align: center; color: var(--muted); max-width: 420px; padding: 40px 20px; }
+  .placeholder h2 { color: var(--fg); font-size: 16px; margin: 0 0 6px; }
+  #v-diagnostics { overflow: auto; }
+  .diag { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); padding: 20px; width: 100%; align-content: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .card .row { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .card .row .field { flex: 1; }
+  .card pre { margin: 0; font-size: 12px; max-height: 280px; overflow: auto; background: var(--panel-2); border: 1px solid var(--line);
+              padding: 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+  .card table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .card td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 13px; }
+  .kv span:nth-child(odd) { color: var(--muted); }
+
+  /* ---------------------------------------------------------- small screens */
+  @media (max-width: 1100px) { .user { display: none; } .chip .lbl { display: none; } }
+  @media (max-width: 760px) {
+    header { height: auto; flex-wrap: wrap; gap: 8px 12px; padding: 8px 16px 0; }
+    nav { order: 3; width: calc(100% + 32px); height: 40px; margin: 0 -16px; padding: 0 8px; }
+    .status { margin-left: auto; }
+    #v-watchlist.active { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .side { border-right: none; border-bottom: 1px solid var(--line); max-height: 38vh; }
+    .pane-head { padding: 12px 16px; }
+    .pane-tools { margin-left: 0; width: 100%; }
+    .pane-tools .field, .add-box, .add-box .field { width: 100%; flex: 1; }
+    td.ind, th.ind, td.abs, th.abs { display: none; }
+    table.q th:first-child, table.q td:first-child { padding-left: 16px; }
+    table.q th:last-child, table.q td:last-child { padding-right: 16px; }
+    table.q td, table.q th { padding-left: 8px; padding-right: 8px; }
+    .co { max-width: 150px; }
+    .act-btn .lbl { display: none; }
+    .diag { padding: 16px; }
+  }
 </style>
 </head>
 <body>
-<div id="mode">Loading…</div>
-<div id="bar">
-  <span class="pill"><span class="dot" id="d-login"></span><span id="t-login">Login</span></span>
-  <span class="pill"><span class="dot" id="d-api"></span><span id="t-api">Order API</span></span>
-  <span class="pill"><span class="dot" id="d-ws"></span><span>WebSocket: not yet (Stage 3)</span></span>
-  <span class="pill muted" id="t-inst"></span>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
+</svg>
+
+<header>
+  <span class="brand">kite-scalp</span>
+  <span class="mode dry" id="mode">DRY RUN</span>
+  <nav>
+    <a href="#watchlist" data-view="watchlist">Watchlist</a>
+    <a href="#event" data-view="event">Event<span class="soon">soon</span></a>
+    <a href="#positions" data-view="positions">Positions<span class="soon">soon</span></a>
+    <a href="#diagnostics" data-view="diagnostics">Diagnostics</a>
+  </nav>
+  <span class="spacer"></span>
+  <div class="status">
+    <span class="chip" id="c-login"><span class="dot"></span><span class="lbl">Kite</span></span>
+    <span class="chip" id="c-api"><span class="dot"></span><span class="lbl">Order API</span></span>
+    <span class="chip" id="c-ws"><span class="dot"></span><span class="lbl">Ticker</span></span>
+    <span class="chip" id="c-ui"><span class="dot"></span><span class="lbl">Live</span></span>
+    <span class="user" id="user"></span>
+    <button class="icon-btn" title="Toggle light / dark" onclick="toggleTheme()"><svg class="i"><use href="#i-moon"/></svg></button>
+  </div>
+</header>
+
+<div class="banner" id="login-banner">
+  <strong>Kite login needed</strong>
+  <a class="btn primary" href="/login">Log in with Kite</a>
+  <span class="muted">or paste a request_token</span>
+  <span class="field" style="width:280px"><input id="req-token" placeholder="request_token"></span>
+  <button class="btn" onclick="pasteLogin()">Submit</button>
 </div>
-<div id="login-banner">
-  <strong>Kite login needed.</strong>
-  <a class="btn" href="/login">Log in with Kite</a>
-  <span class="muted" style="margin-left:12px">or paste request_token:</span>
-  <input id="req-token" placeholder="request_token" style="width:260px">
-  <button onclick="pasteLogin()">Submit</button>
-</div>
-<div id="err-banner"></div>
+<div class="banner" id="err-banner"></div>
 
 <main>
-  <section>
-    <h2>Profile</h2>
-    <div class="row"><button onclick="show('/api/profile', 'out-profile')">Fetch profile</button>
-      <button onclick="logout()">Forget token</button></div>
-    <pre id="out-profile" class="muted">—</pre>
-  </section>
-  <section>
-    <h2>Margins</h2>
-    <div class="row"><button onclick="show('/api/margins?segment=equity', 'out-margins')">Equity margins</button></div>
-    <pre id="out-margins" class="muted">—</pre>
-  </section>
-  <section>
-    <h2>LTP / Quote</h2>
-    <div class="row"><input id="keys" value="NSE:NIFTY 50,NSE:RELIANCE,NSE:INFY">
-      <button onclick="show('/api/ltp?i=' + enc('keys'), 'out-quote')">LTP</button>
-      <button onclick="show('/api/quote?i=' + enc('keys'), 'out-quote')">Quote</button></div>
-    <pre id="out-quote" class="muted">—</pre>
-  </section>
-  <section>
-    <h2>Instruments</h2>
-    <div class="row"><input id="q" placeholder="search, e.g. RELIANCE or NIFTY" onkeydown="if(event.key==='Enter')search()">
-      <button onclick="search()">Search</button>
-      <button onclick="refreshInstruments()">Refresh</button></div>
-    <table id="out-inst"><tbody><tr><td class="muted">—</td></tr></tbody></table>
-  </section>
+  <!-- ======================================================== Watchlist -->
+  <div class="view" id="v-watchlist">
+    <aside class="side">
+      <h3>Watchlists <button class="icon-btn" title="New watchlist" onclick="showNewWl()"><svg class="i"><use href="#i-plus"/></svg></button></h3>
+      <div class="new-wl" id="new-wl">
+        <span class="field" style="flex:1"><input id="wl-new" placeholder="Name" maxlength="50"
+          onkeydown="if(event.key==='Enter')createList(); if(event.key==='Escape')hideNewWl()"></span>
+        <button class="btn primary" onclick="createList()">Add</button>
+      </div>
+      <div id="side-wl"></div>
+      <h3>Indices <button class="icon-btn" id="b-idx-refresh" title="Re-download constituents from niftyindices.com" onclick="refreshIndices()"><svg class="i"><use href="#i-refresh"/></svg></button></h3>
+      <div id="side-idx"></div>
+    </aside>
+    <section class="pane">
+      <div class="pane-head" id="pane-head"></div>
+      <div class="table-wrap" id="pane-body"></div>
+    </section>
+  </div>
+
+  <div class="view" id="v-event"><div class="placeholder"><h2>Event Page</h2>Plan entries here: side, limit price, sizing, target and stop-loss. Arrives in Stage 4.</div></div>
+  <div class="view" id="v-positions"><div class="placeholder"><h2>Positions</h2>Pending and executed trades with live P&amp;L. Arrives in Stage 4.</div></div>
+
+  <!-- ======================================================== Diagnostics -->
+  <div class="view" id="v-diagnostics">
+    <div class="diag">
+      <div class="card">
+        <h2>Connection</h2>
+        <div class="kv" id="diag-status"></div>
+      </div>
+      <div class="card">
+        <h2>Profile</h2>
+        <div class="row"><button class="btn" onclick="show('/api/profile', 'out-profile')">Fetch profile</button>
+          <button class="btn" onclick="logout()">Forget token</button></div>
+        <pre id="out-profile" class="muted">—</pre>
+      </div>
+      <div class="card">
+        <h2>Margins</h2>
+        <div class="row"><button class="btn" onclick="show('/api/margins?segment=equity', 'out-margins')">Equity margins</button></div>
+        <pre id="out-margins" class="muted">—</pre>
+      </div>
+      <div class="card">
+        <h2>LTP / Quote</h2>
+        <div class="row"><span class="field"><input id="keys" value="NSE:NIFTY 50,NSE:RELIANCE,NSE:INFY"></span>
+          <button class="btn" onclick="show('/api/ltp?i=' + enc('keys'), 'out-quote')">LTP</button>
+          <button class="btn" onclick="show('/api/quote?i=' + enc('keys'), 'out-quote')">Quote</button></div>
+        <pre id="out-quote" class="muted">—</pre>
+      </div>
+      <div class="card">
+        <h2>Instruments</h2>
+        <div class="row"><span class="field"><input id="q" placeholder="Search, e.g. RELIANCE" onkeydown="if(event.key==='Enter')search()"></span>
+          <button class="btn" onclick="search()">Search</button>
+          <button class="btn" onclick="refreshInstruments()">Re-download</button></div>
+        <table id="out-inst"><tbody></tbody></table>
+      </div>
+    </div>
+  </div>
 </main>
+<div id="toasts"></div>
 
 <script>
 const $ = id => document.getElementById(id);
 const enc = id => encodeURIComponent($(id).value);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
 
-function setDot(id, state) { $(id).className = "dot " + (state === true ? "ok" : state === false ? "bad" : ""); }
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid);
+  return e;
+}
+function icon(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("class", "i");
+  const u = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  u.setAttribute("href", "#i-" + name);
+  s.append(u);
+  return s;
+}
 
-function showError(err) {
+// ------------------------------------------------------------ theme, toasts, errors
+
+(function initTheme() { const t = store.get("theme", null); if (t) document.documentElement.dataset.theme = t; })();
+function toggleTheme() {
+  const dark = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() === "#0f1218";
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  store.set("theme", document.documentElement.dataset.theme);
+}
+
+function toast(msg, isErr = false) {
+  const t = el("div", { class: "toast" + (isErr ? " err" : "") }, msg);
+  $("toasts").append(t);
+  setTimeout(() => t.remove(), isErr ? 6000 : 2500);
+}
+
+function showBanner(err) {
   const b = $("err-banner");
-  if (!err) { b.style.display = "none"; return; }
-  b.textContent = `${err.kind}: ${err.message}` + (err.hint ? `\n${err.hint}` : "");
-  b.style.display = "block";
+  b.classList.toggle("show", !!err);
+  if (err) b.textContent = `${err.kind}: ${err.message}` + (err.hint ? `\n${err.hint}` : "");
 }
 
 async function api(url, opts) {
   const r = await fetch(url, opts);
-  const body = await r.json().catch(() => ({}));
+  const body = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (!r.ok) {
-    const err = body.error || { kind: "HTTP " + r.status, message: body.detail || r.statusText };
-    showError(err);
+    const err = body.error || { kind: "Error", message: body.detail || r.statusText };
+    if (err.kind === "IP_NOT_ALLOWED" || err.kind === "NETWORK") showBanner(err);
     throw err;
   }
-  showError(null);
   return body;
 }
+const send = (method, url, data) => api(url, { method, headers: { "Content-Type": "application/json" },
+                                               body: data === undefined ? undefined : JSON.stringify(data) });
+const fail = e => toast(e.message || String(e), true);
+
+// ------------------------------------------------------------ routing
+
+function route() {
+  const view = (location.hash || "#watchlist").slice(1);
+  for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.view === view);
+  for (const v of document.querySelectorAll(".view")) v.classList.toggle("active", v.id === "v-" + view);
+}
+window.addEventListener("hashchange", route);
+
+// ------------------------------------------------------------ live prices
+
+const prices = {};
+const fmt = v => v == null ? "—" : v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const signed = (v, suffix = "") => v == null ? "—" : (v > 0 ? "+" : "") + fmt(v) + suffix;
+const dir = v => v > 0 ? "up" : v < 0 ? "down" : "";
+
+// field: ltp | abs | pct. Elements carry data-tok/data-f and are repainted on every tick.
+function pc(tag, token, field, cls = "") {
+  const e = el(tag, { class: "num " + cls, "data-tok": token ?? "", "data-f": field, "data-cls": cls });
+  paint(e, prices[token]);
+  return e;
+}
+
+function paint(e, p, flash = false) {
+  const base = "num " + (e.dataset.cls || "");
+  if (!p) { e.textContent = "—"; e.className = base; return; }
+  const abs = p.close ? p.ltp - p.close : null;
+  if (e.dataset.f === "ltp") {
+    const prev = e.dataset.v ? Number(e.dataset.v) : null;
+    e.textContent = fmt(p.ltp);
+    e.dataset.v = p.ltp;
+    e.className = base;
+    if (flash && prev != null && prev !== p.ltp) {
+      void e.offsetWidth;
+      e.classList.add(p.ltp > prev ? "flash-up" : "flash-down");
+    }
+  } else if (e.dataset.f === "abs") {
+    e.textContent = signed(abs);
+    e.className = base + " " + dir(abs);
+  } else {
+    e.textContent = signed(p.change, "%");
+    e.className = base + " " + dir(p.change);
+  }
+}
+
+function applyPrices(batch, flash) {
+  for (const [tok, p] of Object.entries(batch)) {
+    prices[tok] = p;
+    for (const e of document.querySelectorAll(`[data-tok="${tok}"]`)) paint(e, p, flash);
+  }
+  if (sortKey !== "symbol") resortSoon();
+}
+
+let wsBackoff = 500;
+function connectWs() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  let first = true;
+  ws.onopen = () => { wsBackoff = 500; setChip("c-ui", true, "Live updates: on"); };
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === "prices") { applyPrices(m.data, !first); first = false; } };
+  ws.onclose = () => {
+    setChip("c-ui", false, "Live updates: disconnected from the local server, retrying…");
+    setTimeout(connectWs, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 10000);
+  };
+}
+
+// ------------------------------------------------------------ data
+
+let watchlists = [];
+let indices = [];
+let sel = store.get("sel", { type: "idx", id: "NIFTY 50" });
+let filter = "";
+let sortKey = "symbol", sortDir = 1;
+
+async function loadWatchlists() {
+  watchlists = await api("/api/watchlists");
+  if (sel.type === "wl" && !watchlists.some(w => w.id === sel.id)) sel = indices.length ? { type: "idx", id: indices[0].kite_symbol } : { type: "idx", id: "NIFTY 50" };
+  renderSide();
+  renderPane();
+}
+
+async function loadIndices() {
+  indices = await api("/api/indices");
+  renderSide();
+  renderPane();
+}
+
+function current() {
+  return sel.type === "wl" ? watchlists.find(w => w.id === sel.id) : indices.find(i => i.kite_symbol === sel.id);
+}
+
+function select(next) {
+  sel = next;
+  store.set("sel", sel);
+  filter = "";
+  renderSide();
+  renderPane();
+}
+
+// ------------------------------------------------------------ sidebar
+
+function renderSide() {
+  const wlBox = $("side-wl");
+  wlBox.replaceChildren(...watchlists.map(w => el("div", {
+      class: "side-item" + (sel.type === "wl" && sel.id === w.id ? " sel" : ""), onclick: () => select({ type: "wl", id: w.id }) },
+    el("span", { class: "nm" }, w.name), el("span"), el("span", { class: "count" }, String(w.items.length)))));
+  if (!watchlists.length) wlBox.append(el("div", { class: "side-empty" }, "No watchlists yet. Click + to create one."));
+
+  $("side-idx").replaceChildren(...indices.map(ix => el("div", {
+      class: "side-item" + (sel.type === "idx" && sel.id === ix.kite_symbol ? " sel" : ""), title: ix.name,
+      onclick: () => select({ type: "idx", id: ix.kite_symbol }) },
+    el("span", { class: "nm" }, shortName(ix.name)),
+    pc("span", ix.instrument_token, "ltp", "ltp"),
+    pc("span", ix.instrument_token, "pct", "chg"))));
+}
+
+// "NIFTY FINANCIAL SERVICES EX-BANK" -> "Fin Services ex-Bank"; NIFTY 50 keeps its name.
+function shortName(name) {
+  if (name === "NIFTY 50") return "Nifty 50";
+  return name.replace(/^NIFTY /, "").replace("FINANCIAL SERVICES", "FIN SERVICES").toLowerCase()
+    .replace(/(^|[\s/&-])([a-z])/g, (m, sep, c) => sep + c.toUpperCase())
+    .replace(/\b(It|Psu|Fmcg)\b/g, w => w.toUpperCase()).replace("Ex-Bank", "ex-Bank");
+}
+
+function showNewWl() { $("new-wl").classList.add("show"); $("wl-new").focus(); }
+function hideNewWl() { $("new-wl").classList.remove("show"); $("wl-new").value = ""; }
+
+async function createList() {
+  const name = $("wl-new").value.trim();
+  if (!name) return;
+  try {
+    const r = await send("POST", "/api/watchlists", { name });
+    hideNewWl();
+    sel = { type: "wl", id: r.id }; store.set("sel", sel);
+    toast(`Created “${name}”`);
+  } catch (e) { fail(e); }
+  loadWatchlists();
+}
+
+// ------------------------------------------------------------ main pane
+
+function renderPane() {
+  const cur = current();
+  const head = $("pane-head"), body = $("pane-body");
+  if (!cur) { head.replaceChildren(); body.replaceChildren(el("div", { class: "empty" }, "Loading…")); return; }
+  sel.type === "wl" ? renderWatchlistHead(cur) : renderIndexHead(cur);
+  renderRows();
+}
+
+function filterField() {
+  const input = el("input", { placeholder: "Filter", value: filter, oninput: e => { filter = e.target.value; renderRows(); } });
+  return el("span", { class: "field" }, icon("search"), input);
+}
+
+function renderIndexHead(ix) {
+  const fetched = ix.fetched_at ? new Date(ix.fetched_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : null;
+  $("pane-head").replaceChildren(
+    el("div", { class: "title" },
+      el("h1", {}, ix.name),
+      pc("span", ix.instrument_token, "ltp", "big"),
+      pc("span", ix.instrument_token, "abs"),
+      pc("span", ix.instrument_token, "pct"),
+      el("span", { class: "sub" }, `${ix.constituents.length} stocks`
+        + (fetched ? ` · constituents from niftyindices.com, ${fetched}` : "")),
+      ix.error ? el("span", { class: "note-err", title: ix.error }, "Last refresh failed" + (ix.constituents.length ? " (showing previous list)" : "")) : null),
+    el("div", { class: "pane-tools" }, filterField()));
+}
+
+function renderWatchlistHead(w) {
+  const title = el("div", { class: "title" },
+    el("h1", {}, w.name),
+    el("span", { class: "sub" }, `${w.items.length} instrument${w.items.length === 1 ? "" : "s"}`),
+    el("button", { class: "icon-btn", title: "Rename", onclick: () => startRename(w, title) }, icon("edit")),
+    el("button", { class: "icon-btn", title: "Delete watchlist", onclick: () => deleteList(w) }, icon("trash")));
+  $("pane-head").replaceChildren(title, el("div", { class: "pane-tools" }, addBox(w), w.items.length > 8 ? filterField() : null));
+}
+
+function startRename(w, title) {
+  const input = el("input", { class: "rename", value: w.name, maxlength: 50 });
+  const done = async save => {
+    const name = input.value.trim();
+    if (save && name && name !== w.name) {
+      try { await send("PATCH", `/api/watchlists/${w.id}`, { name }); } catch (e) { fail(e); }
+    }
+    loadWatchlists();
+  };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); });
+  input.addEventListener("blur", () => done(true));
+  title.replaceChildren(input);
+  input.focus(); input.select();
+}
+
+async function deleteList(w) {
+  if (!confirm(`Delete watchlist “${w.name}”? Its ${w.items.length} instrument(s) are removed from it. Nothing else is affected.`)) return;
+  try { await send("DELETE", `/api/watchlists/${w.id}`); toast(`Deleted “${w.name}”`); } catch (e) { fail(e); }
+  loadWatchlists();
+}
+
+// search box that adds to the open watchlist
+function addBox(w) {
+  const results = el("div", { class: "results" });
+  let seq = 0, active = -1, rows = [];
+  const input = el("input", { placeholder: "Add instrument, e.g. RELIANCE", autocomplete: "off" });
+  const pick = i => { addTo(w, i.exchange, i.tradingsymbol); input.value = ""; results.classList.remove("show"); };
+  const draw = () => {
+    results.replaceChildren(...rows.map((i, n) => el("div", { class: "r" + (n === active ? " act" : ""), onmousedown: e => { e.preventDefault(); pick(i); } },
+      el("span", {}, el("strong", {}, i.tradingsymbol), el("span", { class: "muted" }, "  " + i.exchange)),
+      el("span", { class: "muted" }, i.segment === "INDICES" ? "Index" : i.instrument_type || ""),
+      el("small", {}, i.segment === "INDICES" ? "" : [i.name, i.expiry].filter(Boolean).join(" · ")))));
+    if (!rows.length) results.replaceChildren(el("div", { class: "none" }, "No matches"));
+    results.classList.add("show");
+  };
+  input.addEventListener("input", async () => {
+    const q = input.value.trim();
+    if (q.length < 2) { results.classList.remove("show"); return; }
+    const mine = ++seq;
+    try { rows = await api("/api/instruments/search?limit=12&q=" + encodeURIComponent(q)); } catch (e) { return; }
+    if (mine !== seq) return;
+    active = rows.length ? 0 : -1;
+    draw();
+  });
+  input.addEventListener("keydown", e => {
+    if (!results.classList.contains("show")) return;
+    if (e.key === "ArrowDown") { active = Math.min(active + 1, rows.length - 1); draw(); e.preventDefault(); }
+    if (e.key === "ArrowUp") { active = Math.max(active - 1, 0); draw(); e.preventDefault(); }
+    if (e.key === "Enter" && rows[active]) pick(rows[active]);
+    if (e.key === "Escape") results.classList.remove("show");
+  });
+  input.addEventListener("blur", () => setTimeout(() => results.classList.remove("show"), 150));
+  return el("div", { class: "add-box" }, el("span", { class: "field" }, icon("plus"), input), results);
+}
+
+async function addTo(w, exchange, tradingsymbol) {
+  try { await send("POST", `/api/watchlists/${w.id}/items`, { exchange, tradingsymbol }); toast(`Added ${tradingsymbol} to “${w.name}”`); }
+  catch (e) { fail(e); }
+  loadWatchlists();
+}
+
+async function removeItem(w, it) {
+  try { await send("DELETE", `/api/watchlists/${w.id}/items/${it.id}`); toast(`Removed ${it.tradingsymbol} from “${w.name}”`); }
+  catch (e) { fail(e); }
+  loadWatchlists();
+}
+
+// rows for whichever list is open
+function rowsFor(cur) {
+  if (sel.type === "wl") return cur.items.map(it => ({
+    token: it.instrument_token, symbol: it.tradingsymbol, exchange: it.exchange, sub: it.name || "", industry: "", item: it }));
+  return cur.constituents.map(c => ({
+    token: c.instrument_token, symbol: c.symbol, exchange: "NSE", sub: c.company, industry: c.industry }));
+}
+
+function sortVal(r) {
+  const p = prices[r.token];
+  if (sortKey === "ltp") return p ? p.ltp : -Infinity;
+  if (sortKey === "pct") return p && p.change != null ? p.change : -Infinity;
+  if (sortKey === "industry") return r.industry;
+  return r.symbol;
+}
+
+let resortTimer = null;
+function resortSoon() { if (!resortTimer) resortTimer = setTimeout(() => { resortTimer = null; renderRows(); }, 1500); }
+
+function renderRows() {
+  const cur = current();
+  const body = $("pane-body");
+  if (!cur) return;
+  const isWl = sel.type === "wl";
+  const f = filter.trim().toUpperCase();
+  let rows = rowsFor(cur).filter(r => !f || r.symbol.includes(f) || r.sub.toUpperCase().includes(f) || r.industry.toUpperCase().includes(f));
+  rows.sort((a, b) => { const x = sortVal(a), y = sortVal(b); return (x < y ? -1 : x > y ? 1 : 0) * sortDir; });
+
+  if (!rowsFor(cur).length) {
+    body.replaceChildren(el("div", { class: "empty" }, isWl
+      ? ["This watchlist is empty.", el("br"), "Add instruments with the box above, or open an index and use ", el("strong", {}, "+"), " on a stock."]
+      : "No constituents loaded yet. Use the refresh button next to Indices."));
+    return;
+  }
+
+  const th = (key, label, cls = "") => el("th", { class: cls + (key ? "" : " nosort"), onclick: key ? () => {
+      sortDir = sortKey === key ? -sortDir : (key === "symbol" || key === "industry" ? 1 : -1); sortKey = key; renderRows(); } : null },
+    label, sortKey === key ? el("span", { class: "arrow" }, sortDir > 0 ? "↑" : "↓") : null);
+
+  const table = el("table", { class: "q" },
+    el("thead", {}, el("tr", {},
+      th("symbol", "Instrument"), isWl ? null : th("industry", "Industry", "ind"),
+      th("ltp", "LTP", "num"), th(null, "Chg", "num abs"), th("pct", "Chg %", "num"), th(null, ""))),
+    el("tbody", {}, rows.map(r => el("tr", {},
+      el("td", {},
+        el("div", { class: "sym" }, r.symbol, isWl ? el("span", { class: "ex" }, r.exchange) : null),
+        r.sub ? el("div", { class: "co", title: r.sub }, r.sub) : null),
+      isWl ? null : el("td", { class: "ind" }, r.industry),
+      pc("td", r.token, "ltp"), pc("td", r.token, "abs", "abs"), pc("td", r.token, "pct"),
+      el("td", { class: "acts" }, el("span", { class: "acts-in" },
+        r.token == null ? el("span", { class: "note-err" }, "not in Kite") : [
+          isWl ? null : el("button", { class: "act-btn", title: "Add to a watchlist", onclick: e => openAddMenu(e, r) }, icon("plus"), el("span", { class: "lbl" }, "Watchlist")),
+          el("button", { class: "act-btn", disabled: true, title: "Send to Event Page — arrives in Stage 4" }, icon("send"), el("span", { class: "lbl" }, "Event")),
+          isWl ? el("button", { class: "act-btn danger", title: "Remove from this watchlist", onclick: () => removeItem(cur, r.item) }, icon("x")) : null,
+        ]))))));
+  if (f && !rows.length) body.replaceChildren(table, el("div", { class: "empty" }, `Nothing matches “${filter}”.`));
+  else body.replaceChildren(table);
+}
+
+// popup listing watchlists to add a stock to
+function openAddMenu(ev, r) {
+  ev.stopPropagation();
+  closeMenu();
+  const btn = ev.currentTarget;
+  btn.parentElement.classList.add("pinned");
+  const menu = el("div", { class: "menu", id: "menu" }, el("div", { class: "mh" }, `Add ${r.symbol} to`),
+    watchlists.length ? watchlists.map(w => {
+      const has = w.items.some(it => it.instrument_token === r.token);
+      return el("button", { disabled: has, onclick: () => { closeMenu(); addTo(w, r.exchange, r.symbol); } },
+        el("span", {}, w.name), el("span", { class: "muted" }, has ? "✓ added" : ""));
+    }) : el("button", { onclick: () => { closeMenu(); showNewWl(); } }, el("span", {}, "Create a watchlist first…")));
+  document.body.append(menu);
+  const b = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+  menu.style.top = Math.min(b.bottom + 4, innerHeight - m.height - 8) + "px";
+  menu.style.left = Math.max(8, b.right - m.width) + "px";
+}
+function closeMenu() {
+  const m = $("menu"); if (m) m.remove();
+  for (const p of document.querySelectorAll(".acts-in.pinned")) p.classList.remove("pinned");
+}
+document.addEventListener("click", e => { if (!e.target.closest("#menu")) closeMenu(); });
+document.addEventListener("scroll", closeMenu, true);
+
+async function refreshIndices() {
+  const b = $("b-idx-refresh");
+  b.disabled = true;
+  toast("Re-downloading constituents from niftyindices.com…");
+  try {
+    const r = await api("/api/indices/refresh", { method: "POST" });
+    const failed = Object.entries(r).filter(([, v]) => v && v.error).map(([k]) => k);
+    toast(failed.length ? `Done. Failed: ${failed.join(", ")}` : "Constituents updated", failed.length > 0);
+  } catch (e) { fail(e); }
+  b.disabled = false;
+  loadIndices();
+}
+
+// ------------------------------------------------------------ diagnostics
 
 async function show(url, outId) {
   const out = $(outId);
@@ -116,59 +717,82 @@ async function show(url, outId) {
 
 async function search() {
   const tbody = $("out-inst").tBodies[0];
-  const rows = await api("/api/instruments/search?q=" + enc("q"));
-  tbody.innerHTML = rows.length ? "" : "<tr><td class='muted'>no matches (refresh instruments after login)</td></tr>";
-  for (const i of rows) {
-    const tr = tbody.insertRow();
-    for (const v of [i.key, i.segment, i.expiry || "", "tick " + i.tick_size, "lot " + i.lot_size]) {
-      tr.insertCell().textContent = v;
-    }
-  }
+  let rows = [];
+  try { rows = await api("/api/instruments/search?q=" + enc("q")); } catch (e) { fail(e); }
+  tbody.replaceChildren(...rows.map(i => el("tr", {}, [i.key, i.segment, i.expiry || "", "tick " + i.tick_size, "lot " + i.lot_size].map(v => el("td", {}, v)))));
+  if (!rows.length) tbody.replaceChildren(el("tr", {}, el("td", { class: "muted" }, "No matches")));
 }
 
 async function refreshInstruments() {
-  $("t-inst").textContent = "Refreshing instruments…";
-  try { await api("/api/instruments/refresh", { method: "POST" }); } catch (e) {}
+  toast("Re-downloading instruments…");
+  try { await api("/api/instruments/refresh", { method: "POST" }); toast("Instruments updated"); } catch (e) { fail(e); }
   refreshStatus();
 }
 
 async function pasteLogin() {
-  try {
-    await api("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({ request_token: $("req-token").value }) });
-  } catch (e) {}
+  try { await send("POST", "/api/login", { request_token: $("req-token").value }); toast("Logged in"); } catch (e) { fail(e); }
   refreshStatus();
 }
 
-async function logout() { await api("/api/logout", { method: "POST" }); refreshStatus(); }
+async function logout() {
+  if (!confirm("Forget the stored Kite token? You will need to log in again.")) return;
+  await api("/api/logout", { method: "POST" });
+  refreshStatus();
+}
 
+// ------------------------------------------------------------ status
+
+function setChip(id, state, tip) {
+  const c = $(id);
+  c.querySelector(".dot").className = "dot " + (state === true ? "ok" : state === false ? "bad" : state === "warn" ? "warn" : "");
+  c.title = tip;
+}
+
+let lastSig = "";
 async function refreshStatus() {
   let s;
   try { s = await (await fetch("/api/status")).json(); }
-  catch (e) { setDot("d-api", false); $("t-api").textContent = "Local server unreachable"; return; }
+  catch (e) { setChip("c-api", false, "Local server unreachable"); return; }
 
   const m = $("mode");
-  m.textContent = s.mode === "LIVE" ? "LIVE — real orders" : "DRY RUN — orders are simulated";
-  m.className = s.mode === "LIVE" ? "live" : "dry";
+  m.textContent = s.mode === "LIVE" ? "LIVE" : "DRY RUN";
+  m.className = "mode " + (s.mode === "LIVE" ? "live" : "dry");
+  m.title = s.mode === "LIVE" ? "Real orders will be placed" : "Orders are simulated; nothing is sent to the exchange";
 
-  setDot("d-login", !s.login_needed);
-  $("t-login").textContent = s.login_needed
-    ? (s.has_credentials ? "Login needed" : "API_KEY / API_SECRET missing in .env")
-    : `${s.user_name || s.user_id} · token valid until ${new Date(s.token_expires_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`;
-  $("login-banner").style.display = s.login_needed && s.has_credentials ? "block" : "none";
+  const exp = s.token_expires_at ? new Date(s.token_expires_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  setChip("c-login", !s.login_needed, s.login_needed ? (s.has_credentials ? "Login needed" : "API_KEY / API_SECRET missing in .env") : `Logged in · token valid until ${exp}`);
+  $("user").innerHTML = "";
+  if (!s.login_needed) $("user").append(el("strong", {}, s.user_name || s.user_id), ` · until ${exp}`);
+  $("login-banner").classList.toggle("show", s.login_needed && s.has_credentials);
 
   const a = s.api;
-  setDot("d-api", a.reachable);
-  let apiText = a.reachable === null ? "Order API: not checked" : a.reachable ? "Order API: reachable" : "Order API: unreachable";
-  if (a.last_error && a.last_error_at > (a.last_ok || "")) apiText += ` (last error: ${a.last_error.kind})`;
-  $("t-api").textContent = apiText;
-  if (a.last_error && a.last_error.kind === "IP_NOT_ALLOWED" && a.last_error_at > (a.last_ok || "")) showError(a.last_error);
+  const apiErr = a.last_error && a.last_error_at > (a.last_ok || "");
+  setChip("c-api", a.reachable === null ? null : apiErr && a.last_error.kind !== "TOKEN" ? "warn" : a.reachable,
+    a.reachable === null ? "Order API: not checked yet" : (a.reachable ? "Order API: reachable" : "Order API: unreachable") + (apiErr ? ` · last error ${a.last_error.kind}: ${a.last_error.message}` : ""));
+  if (apiErr && a.last_error.kind === "IP_NOT_ALLOWED") showBanner(a.last_error);
+  else if (a.reachable) showBanner(null);
+
+  const w = s.websocket;
+  setChip("c-ws", w.connected ? true : s.login_needed ? null : w.gave_up ? false : "warn",
+    w.connected ? `Ticker connected · ${w.subscribed} instruments` + (w.last_tick_at ? ` · last tick ${new Date(w.last_tick_at).toLocaleTimeString("en-IN")}` : "")
+    : s.login_needed ? "Ticker: waiting for login" : w.gave_up ? "Ticker gave up reconnecting" : "Ticker connecting…" + (w.last_error ? ` (${w.last_error})` : ""));
 
   const c = s.instruments.counts;
-  $("t-inst").textContent = s.instruments.running ? "Refreshing instruments…"
-    : `Instruments: NSE ${c.NSE || 0}, NFO ${c.NFO || 0}` + (s.instruments.fetched_on.NSE ? ` (${s.instruments.fetched_on.NSE})` : "");
+  $("diag-status").replaceChildren(...[
+    ["Mode", s.mode], ["User", s.user_name || s.user_id || "—"], ["Token valid until", exp || "—"],
+    ["Order API", a.reachable === null ? "not checked" : a.reachable ? "reachable" : "unreachable"],
+    ["Last API error", a.last_error ? `${a.last_error.kind}: ${a.last_error.message}` : "—"],
+    ["Ticker", w.connected ? `connected, ${w.subscribed} instruments` : "not connected"],
+    ["Instruments", `NSE ${c.NSE || 0}, NFO ${c.NFO || 0} (${s.instruments.fetched_on.NSE || "never"})`],
+  ].flatMap(([k, v]) => [el("span", {}, k), el("span", {}, v)]));
+
+  const sig = JSON.stringify([c, s.constituents.running]);
+  if (sig !== lastSig) { if (lastSig) loadIndices(); lastSig = sig; }
 }
 
+route();
+connectWs();
+loadIndices().then(loadWatchlists);
 refreshStatus();
 setInterval(refreshStatus, 5000);
 </script>

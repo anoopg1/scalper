@@ -3,8 +3,8 @@
 Manual intraday scalping UI for NSE equities and index F&O on Zerodha Kite Connect.
 Entries happen only when you click Buy/Sell. All orders are MIS. Fixed 5x leverage.
 
-**Status: Stage 2 of 7.** Kite login and read-only calls (profile, margins, LTP, quote,
-instruments). There is no order code yet.
+**Status: Stage 3 of 7.** Kite login, read-only calls, and the Watchlist Page with indices,
+constituents and live prices. There is no order code yet.
 
 ## Setup
 
@@ -49,6 +49,26 @@ After login, the app downloads the NSE and NFO instrument lists (once per day). 
 checks the API every 30 s, and the top bar shows whether the API is reachable. If Kite
 rejects a request from an unregistered IP, a red banner says so.
 
+## Watchlist Page
+
+- **Watchlists:** create, rename and delete watchlists. Add any NSE or NFO instrument with the
+  search box, or with **+ Watchlist** next to an index constituent.
+- **Indices:** each index shows its live price and % change. Click an index to expand its
+  constituents, each with live price and % change.
+- **Live prices:** prices come from KiteTicker (quote mode) and reach the browser over a local
+  WebSocket. Prices the ticker hasn't sent yet, such as outside market hours, are filled once
+  from Kite's quote endpoint.
+- **Send to Event:** this button is shown but disabled until Stage 4.
+
+### Index constituents
+
+[config/indices.toml](config/indices.toml) lists each index, its Kite symbol, and the URL of
+its official constituent CSV on niftyindices.com (NSE Indices Ltd). To add or remove an index,
+edit that file and restart. Constituents re-download automatically when older than
+`refresh_days` (default 7), or whenever you click **Refresh constituents**. A failed download
+keeps the previous list and shows the error under that index. Each downloaded CSV is saved in
+`data/constituents/` so you can check where a list came from.
+
 ## Test
 
 ```sh
@@ -68,6 +88,7 @@ functions that fail the test, so no test can reach a live order endpoint.
 | `DRY_RUN` | `true` | Only `false`/`0`/`no` enables live orders. Any other value is a startup error. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Local only. |
 | `DB_PATH` | `data/kite_scalp.sqlite3` | |
+| `INDICES_CONFIG` | `config/indices.toml` | Indices and constituent sources. |
 | `LOG_DIR`, `LOG_LEVEL` | `logs`, `INFO` | Daily rotating file, timestamps in IST. |
 
 ## Layout
@@ -83,6 +104,12 @@ kite_scalp/
   kite_errors.py    error classification (token, static IP, network, rate limit)
   throttle.py       rate limiter (quote 1/s, other calls 9/s)
   instruments.py    daily NSE/NFO instrument cache and search
+  constituents.py   index constituent CSVs (config/indices.toml)
+  watchlists.py     watchlist CRUD
+  ticker.py         KiteTicker service (Twisted reactor thread <-> asyncio)
+  prices.py         latest prices and push to browser WebSocket clients
+config/
+  indices.toml      indices and their constituent CSV sources
   app.py            FastAPI app
   static/           browser UI
 tests/

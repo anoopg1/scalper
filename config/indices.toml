@@ -1,0 +1,105 @@
+# Indices shown on the Watchlist Page and where their constituent lists come from.
+#
+# Source: official constituent CSVs published by NSE Indices Ltd at niftyindices.com
+# (Indices > Equity > Sectoral > <index> > "Index Constituent" download).
+# Columns expected: Company Name, Industry, Symbol, Series, ISIN Code.
+#
+# kite_symbol must match the index's tradingsymbol in Kite's NSE instrument list
+# (segment INDICES). Add, remove or reorder [[index]] blocks freely; click
+# "Refresh constituents" on the Watchlist Page (or restart) to reload.
+#
+# Scope: NIFTY 50 plus the NSE sectoral indices (not strategy/thematic), per your
+# choice on 2026-10-18. The mid/small-cap sectoral variants are left out.
+
+# Re-download constituents automatically when the stored copy is older than this.
+refresh_days = 7
+
+[[index]]
+name = "NIFTY 50"
+kite_symbol = "NIFTY 50"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_nifty50list.csv"
+
+[[index]]
+name = "NIFTY AUTO"
+kite_symbol = "NIFTY AUTO"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyautolist.csv"
+
+[[index]]
+name = "NIFTY BANK"
+kite_symbol = "NIFTY BANK"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftybanklist.csv"
+
+[[index]]
+name = "NIFTY CHEMICALS"
+kite_symbol = "NIFTY CHEMICALS"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyChemicals_list.csv"
+
+[[index]]
+name = "NIFTY CONSUMER DURABLES"
+kite_symbol = "NIFTY CONSR DURBL"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyconsumerdurableslist.csv"
+
+[[index]]
+name = "NIFTY FINANCIAL SERVICES"
+kite_symbol = "NIFTY FIN SERVICE"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyfinancelist.csv"
+
+[[index]]
+name = "NIFTY FINANCIAL SERVICES 25/50"
+kite_symbol = "NIFTY FINSRV25 50"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyfinancialservices25-50list.csv"
+
+[[index]]
+name = "NIFTY FINANCIAL SERVICES EX-BANK"
+kite_symbol = "NIFTY FINSEREXBNK"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyfinancialservicesexbank_list.csv"
+
+[[index]]
+name = "NIFTY FMCG"
+kite_symbol = "NIFTY FMCG"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyfmcglist.csv"
+
+[[index]]
+name = "NIFTY HEALTHCARE"
+kite_symbol = "NIFTY HEALTHCARE"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyhealthcarelist.csv"
+
+[[index]]
+name = "NIFTY IT"
+kite_symbol = "NIFTY IT"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyitlist.csv"
+
+[[index]]
+name = "NIFTY MEDIA"
+kite_symbol = "NIFTY MEDIA"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftymedialist.csv"
+
+[[index]]
+name = "NIFTY METAL"
+kite_symbol = "NIFTY METAL"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftymetallist.csv"
+
+[[index]]
+name = "NIFTY OIL & GAS"
+kite_symbol = "NIFTY OIL AND GAS"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyoilgaslist.csv"
+
+[[index]]
+name = "NIFTY PHARMA"
+kite_symbol = "NIFTY PHARMA"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftypharmalist.csv"
+
+[[index]]
+name = "NIFTY PRIVATE BANK"
+kite_symbol = "NIFTY PVT BANK"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_nifty_privatebanklist.csv"
+
+[[index]]
+name = "NIFTY PSU BANK"
+kite_symbol = "NIFTY PSU BANK"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftypsubanklist.csv"
+
+[[index]]
+name = "NIFTY REALTY"
+kite_symbol = "NIFTY REALTY"
+csv_url = "https://niftyindices.com/IndexConstituent/ind_niftyrealtylist.csv"
