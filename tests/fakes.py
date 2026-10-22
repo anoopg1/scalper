@@ -27,6 +27,9 @@ class FakeKite:
                 {"instrument_token": 9000001, "exchange": "NFO", "tradingsymbol": "NIFTY26OCTFUT",
                  "name": "NIFTY", "segment": "NFO-FUT", "instrument_type": "FUT",
                  "expiry": date(2026, 10, 27), "strike": 0.0, "tick_size": 0.1, "lot_size": 75},
+                {"instrument_token": 9000002, "exchange": "NFO", "tradingsymbol": "NIFTY26OCT25000CE",
+                 "name": "NIFTY", "segment": "NFO-OPT", "instrument_type": "CE",
+                 "expiry": date(2026, 10, 27), "strike": 25000.0, "tick_size": 0.05, "lot_size": 75},
             ],
         }
 
@@ -52,9 +55,11 @@ class FakeKite:
         self._record("profile")
         return {"user_id": "AB1234", "user_name": "Test User"}
 
+    available_margin = 100000.0
+
     def margins(self, segment=None):
         self._record("margins", segment)
-        return {"net": 100000.0, "available": {"cash": 100000.0}}
+        return {"net": self.available_margin, "available": {"cash": self.available_margin}}
 
     def instruments(self, exchange=None):
         self._record("instruments", exchange)
@@ -78,7 +83,8 @@ class FakeKite:
 
     def order_margins(self, params):
         self._record("order_margins", params)
-        return [{"total": 1000.0} for _ in params]
+        # roughly MIS 20%: price x quantity / 5
+        return [{"total": p.get("price", 0) * p.get("quantity", 0) / 5} for p in params]
 
 
 class FakeWs:

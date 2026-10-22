@@ -165,6 +165,68 @@
   .menu button:hover:not(:disabled) { background: var(--hover); }
   .menu button:disabled { color: var(--muted); cursor: default; }
 
+  /* ---------------------------------------------------------- event & positions pages */
+  .page { overflow: auto; flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .split { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 900px), 1fr)); align-items: start; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; overflow: hidden; }
+  .box-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .box-head h2 { margin: 0; font-size: 14px; font-weight: 650; }
+  .box-head .count { font-size: 12px; color: var(--muted); }
+  .box-head .side-tag { width: 8px; height: 8px; border-radius: 2px; }
+  .box .table-wrap { overflow-x: auto; }
+  .box table.q th { position: static; }
+  .box .empty { padding: 28px 16px; }
+  .btn.buy { background: var(--up); border-color: var(--up); color: #fff; font-weight: 600; }
+  .btn.sell { background: var(--down); border-color: var(--down); color: #fff; font-weight: 600; }
+  .btn.buy:hover, .btn.sell:hover { filter: brightness(1.08); }
+  .btn.sm { padding: 3px 10px; font-size: 13px; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px;
+           background: var(--hover); color: var(--muted); white-space: nowrap; }
+  .badge.pending { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  .badge.open, .badge.partial { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+  .badge.closed { background: var(--hover); color: var(--muted); }
+  .badge.bad { background: color-mix(in srgb, var(--down) 16%, transparent); color: var(--down); }
+  .badge.long { background: var(--up-bg); color: var(--up); } .badge.short { background: var(--down-bg); color: var(--down); }
+  .leg { font-size: 12px; white-space: nowrap; }
+  .leg .st { font-weight: 600; }
+  .leg.done .st { color: var(--up); } .leg.bad .st { color: var(--down); } .leg.off { color: var(--faint); }
+  .two { display: flex; flex-direction: column; line-height: 1.25; }
+  .two small { color: var(--muted); font-size: 11px; }
+  tr.detail td { background: var(--panel-2); padding: 8px 16px 12px 36px; }
+  tr.clickable { cursor: pointer; }
+  .mini { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .mini td, .mini th { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  .mini th { color: var(--muted); font-weight: 500; }
+  .log { max-height: 260px; overflow: auto; font-size: 12px; }
+  .log div { display: grid; grid-template-columns: 70px 120px 50px 1fr; gap: 10px; padding: 5px 16px; border-bottom: 1px solid var(--line); }
+  .log .k { font-weight: 600; } .log .k.bad { color: var(--down); }
+  .warn-row td:first-child { box-shadow: inset 3px 0 0 var(--down); }
+  nav .n { font-size: 11px; background: var(--hover); color: var(--muted); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+
+  /* ---------------------------------------------------------- modal */
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--fg);
+           box-shadow: var(--shadow); width: min(520px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(15,23,42,.45); }
+  .dlg-head { display: flex; align-items: baseline; gap: 10px; padding: 16px 20px 8px; }
+  .dlg-head h2 { margin: 0; font-size: 17px; }
+  .dlg-body { padding: 8px 20px 4px; display: grid; gap: 12px; }
+  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px 18px; }
+  .frow { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .f label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .f .field { width: 100%; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; width: 100%; }
+  .seg button { flex: 1; border: none; background: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+  .seg button.on { background: var(--sel); color: var(--fg); font-weight: 600; }
+  .seg.side button.on[data-v="LONG"] { background: var(--up-bg); color: var(--up); }
+  .seg.side button.on[data-v="SHORT"] { background: var(--down-bg); color: var(--down); }
+  .seg button:disabled { cursor: not-allowed; }
+  .preview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; background: var(--panel-2); border: 1px solid var(--line);
+             border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  .preview span { display: block; color: var(--muted); font-size: 11px; }
+  .preview b { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .form-err { color: var(--down); font-size: 13px; min-height: 18px; }
+  @media (max-width: 760px) { .split { grid-template-columns: minmax(0, 1fr); } .page { padding: 12px; } .preview { grid-template-columns: 1fr 1fr; } }
+
   /* placeholder & diagnostics */
   .placeholder { margin: auto; text-align: center; color: var(--muted); max-width: 420px; padding: 40px 20px; }
   .placeholder h2 { color: var(--fg); font-size: 16px; margin: 0 0 6px; }
@@ -219,8 +281,8 @@
   <span class="mode dry" id="mode">DRY RUN</span>
   <nav>
     <a href="#watchlist" data-view="watchlist">Watchlist</a>
-    <a href="#event" data-view="event">Event<span class="soon">soon</span></a>
-    <a href="#positions" data-view="positions">Positions<span class="soon">soon</span></a>
+    <a href="#event" data-view="event">Event<span class="n" id="n-events" hidden></span></a>
+    <a href="#positions" data-view="positions">Positions<span class="n" id="n-pos" hidden></span></a>
     <a href="#diagnostics" data-view="diagnostics">Diagnostics</a>
   </nav>
   <span class="spacer"></span>
@@ -263,8 +325,24 @@
     </section>
   </div>
 
-  <div class="view" id="v-event"><div class="placeholder"><h2>Event Page</h2>Plan entries here: side, limit price, sizing, target and stop-loss. Arrives in Stage 4.</div></div>
-  <div class="view" id="v-positions"><div class="placeholder"><h2>Positions</h2>Pending and executed trades with live P&amp;L. Arrives in Stage 4.</div></div>
+  <div class="view" id="v-event">
+    <div class="page">
+      <div class="split">
+        <div class="box"><div class="box-head"><span class="side-tag" style="background:var(--up)"></span><h2>Long</h2><span class="count" id="c-long"></span></div><div class="table-wrap" id="ev-long"></div></div>
+        <div class="box"><div class="box-head"><span class="side-tag" style="background:var(--down)"></span><h2>Short</h2><span class="count" id="c-short"></span></div><div class="table-wrap" id="ev-short"></div></div>
+      </div>
+      <p class="muted" style="margin:0;font-size:12px">Send instruments here from the Watchlist with <strong>Event</strong>. Buy/Sell places an MIS limit entry and moves the row to Positions. Target and stop-loss are placed automatically when the entry fills.</p>
+    </div>
+  </div>
+
+  <div class="view" id="v-positions">
+    <div class="page">
+      <div class="box"><div class="box-head"><h2>Pending</h2><span class="count" id="c-pending"></span></div><div class="table-wrap" id="pos-pending"></div></div>
+      <div class="box"><div class="box-head"><h2>Executed</h2><span class="count" id="c-exec"></span><span class="spacer"></span><span class="muted" id="pnl-total" style="font-size:13px"></span></div><div class="table-wrap" id="pos-exec"></div></div>
+      <div class="box" id="box-done" hidden><div class="box-head"><h2>Cancelled &amp; rejected</h2><span class="count" id="c-done"></span></div><div class="table-wrap" id="pos-done"></div></div>
+      <div class="box"><div class="box-head"><h2>Activity</h2></div><div class="log" id="activity"></div></div>
+    </div>
+  </div>
 
   <!-- ======================================================== Diagnostics -->
   <div class="view" id="v-diagnostics">
@@ -302,6 +380,35 @@
   </div>
 </main>
 <div id="toasts"></div>
+
+<dialog id="ev-dialog">
+  <form method="dialog" onsubmit="return false">
+    <div class="dlg-head"><h2 id="dlg-title"></h2><span class="muted" id="dlg-sub"></span></div>
+    <div class="dlg-body">
+      <div class="f"><label>Side</label>
+        <div class="seg side" id="f-side"><button type="button" data-v="LONG">Long · Buy</button><button type="button" data-v="SHORT">Short · Sell</button></div></div>
+      <div class="frow">
+        <div class="f"><label id="l-limit">Limit price</label><span class="field"><input id="f-limit" inputmode="decimal" autocomplete="off"></span></div>
+        <div class="f"><label>Sizing</label>
+          <div class="seg" id="f-mode"><button type="button" data-v="MANUAL">Manual</button><button type="button" data-v="AUTO">Auto</button></div></div>
+      </div>
+      <div class="frow">
+        <div class="f" id="w-qty"><label id="l-qty">Quantity</label><span class="field"><input id="f-qty" inputmode="numeric" autocomplete="off"></span></div>
+        <div class="f" id="w-cap"><label>Capital (₹) · 5x leverage</label><span class="field"><input id="f-cap" inputmode="decimal" autocomplete="off"></span></div>
+      </div>
+      <div class="frow">
+        <div class="f"><label>Target %</label><span class="field"><input id="f-tgt" inputmode="decimal" value="0.5"></span></div>
+        <div class="f"><label>Stop-loss %</label><span class="field"><input id="f-sl" inputmode="decimal" value="0.3"></span></div>
+      </div>
+      <div class="preview" id="f-preview"></div>
+      <div class="form-err" id="f-err"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn" onclick="closeForm()">Cancel</button>
+      <button type="button" class="btn primary" id="f-save" onclick="saveForm()">Add to Event Page</button>
+    </div>
+  </form>
+</dialog>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -391,6 +498,7 @@ function pc(tag, token, field, cls = "") {
 
 function paint(e, p, flash = false) {
   const base = "num " + (e.dataset.cls || "");
+  if (e.dataset.f === "pnl" || e.dataset.f === "pnlpct") { paintPnl(e, p); return; }
   if (!p) { e.textContent = "—"; e.className = base; return; }
   const abs = p.close ? p.ltp - p.close : null;
   if (e.dataset.f === "ltp") {
@@ -424,7 +532,11 @@ function connectWs() {
   const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   let first = true;
   ws.onopen = () => { wsBackoff = 500; setChip("c-ui", true, "Live updates: on"); };
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === "prices") { applyPrices(m.data, !first); first = false; } };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === "prices") { applyPrices(m.data, !first); first = false; }
+    else if (m.type === "trades") reloadTrading();
+  };
   ws.onclose = () => {
     setChip("c-ui", false, "Live updates: disconnected from the local server, retrying…");
     setTimeout(connectWs, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 10000);
@@ -612,9 +724,11 @@ async function removeItem(w, it) {
 // rows for whichever list is open
 function rowsFor(cur) {
   if (sel.type === "wl") return cur.items.map(it => ({
-    token: it.instrument_token, symbol: it.tradingsymbol, exchange: it.exchange, sub: it.name || "", industry: "", item: it }));
+    token: it.instrument_token, symbol: it.tradingsymbol, exchange: it.exchange, sub: it.name || "", industry: "",
+    tick: it.tick_size, segment: it.segment, item: it }));
   return cur.constituents.map(c => ({
-    token: c.instrument_token, symbol: c.symbol, exchange: "NSE", sub: c.company, industry: c.industry }));
+    token: c.instrument_token, symbol: c.symbol, exchange: "NSE", sub: c.company, industry: c.industry,
+    tick: c.tick_size, segment: "NSE" }));
 }
 
 function sortVal(r) {
@@ -661,7 +775,9 @@ function renderRows() {
       el("td", { class: "acts" }, el("span", { class: "acts-in" },
         r.token == null ? el("span", { class: "note-err" }, "not in Kite") : [
           isWl ? null : el("button", { class: "act-btn", title: "Add to a watchlist", onclick: e => openAddMenu(e, r) }, icon("plus"), el("span", { class: "lbl" }, "Watchlist")),
-          el("button", { class: "act-btn", disabled: true, title: "Send to Event Page — arrives in Stage 4" }, icon("send"), el("span", { class: "lbl" }, "Event")),
+          el("button", { class: "act-btn", disabled: r.segment === "INDICES" || r.segment === "NFO-OPT",
+            title: r.segment === "INDICES" ? "Indices cannot be traded" : r.segment === "NFO-OPT" ? "Options are disabled in Phase 1" : "Send to Event Page (stays in this list)",
+            onclick: () => openAddForm(r) }, icon("send"), el("span", { class: "lbl" }, "Event")),
           isWl ? el("button", { class: "act-btn danger", title: "Remove from this watchlist", onclick: () => removeItem(cur, r.item) }, icon("x")) : null,
         ]))))));
   if (f && !rows.length) body.replaceChildren(table, el("div", { class: "empty" }, `Nothing matches “${filter}”.`));
@@ -703,6 +819,317 @@ async function refreshIndices() {
   } catch (e) { fail(e); }
   b.disabled = false;
   loadIndices();
+}
+
+// ------------------------------------------------------------ entry form (Send to Event / Modify)
+
+const form = { mode: "add", inst: null, eventId: null, side: "LONG", sizing: "AUTO", tick: "0.05", lot: 1, timer: null };
+const decimals = t => (String(t).split(".")[1] || "").length;
+const roundTick = (v, t) => (Math.floor(v / Number(t) + 1e-9) * Number(t)).toFixed(decimals(t));
+
+function segSet(id, value, disabled = false) {
+  for (const b of $(id).querySelectorAll("button")) { b.classList.toggle("on", b.dataset.v === value); b.disabled = disabled; }
+}
+for (const id of ["f-side", "f-mode"]) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    if (id === "f-side") form.side = b.dataset.v; else form.sizing = b.dataset.v;
+    syncForm(); schedulePreview();
+  });
+}
+for (const id of ["f-limit", "f-qty", "f-cap", "f-tgt", "f-sl"]) $(id).addEventListener("input", schedulePreview);
+$("ev-dialog").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") saveForm(); });
+
+function syncForm() {
+  segSet("f-side", form.side, form.mode === "modify");
+  segSet("f-mode", form.sizing, form.mode === "modify");
+  $("w-qty").hidden = form.sizing === "AUTO";
+  $("w-cap").hidden = form.sizing !== "AUTO";
+  $("f-qty").disabled = $("f-cap").disabled = form.mode === "modify";
+  $("l-limit").textContent = (form.side === "LONG" ? "Buy limit" : "Sell limit") + ` (tick ${form.tick})`;
+  $("l-qty").textContent = form.lot > 1 ? `Quantity (lot size ${form.lot})` : "Quantity (shares)";
+}
+
+function openAddForm(r) {
+  const p = prices[r.token];
+  Object.assign(form, { mode: "add", eventId: null, inst: r, side: "LONG", sizing: store.get("lastSizing", "AUTO"),
+                        tick: r.tick || "0.05", lot: 1 });
+  $("dlg-title").textContent = r.symbol;
+  $("dlg-sub").textContent = `${r.exchange}` + (p ? ` · LTP ${fmt(p.ltp)}` : "");
+  $("f-limit").value = p ? roundTick(p.ltp, form.tick) : "";
+  $("f-qty").value = "";
+  $("f-cap").value = store.get("lastCapital", "");
+  $("f-tgt").value = "0.5"; $("f-sl").value = "0.3";
+  $("f-save").textContent = "Add to Event Page";
+  syncForm(); preview();
+  $("ev-dialog").showModal();
+  $("f-limit").focus(); $("f-limit").select();
+}
+
+function openModifyForm(ev) {
+  Object.assign(form, { mode: "modify", eventId: ev.id, inst: { exchange: ev.exchange, symbol: ev.tradingsymbol, token: ev.instrument_token },
+                        side: ev.side, sizing: ev.sizing_mode, tick: ev.tick_size, lot: ev.lot_size });
+  $("dlg-title").textContent = `Modify ${ev.tradingsymbol}`;
+  $("dlg-sub").textContent = `${ev.exchange} · ${ev.side.toLowerCase()} · only limit price, target % and stop-loss % can change`;
+  $("f-limit").value = ev.limit_price; $("f-qty").value = ev.manual_quantity || ""; $("f-cap").value = ev.capital || "";
+  $("f-tgt").value = ev.target_pct; $("f-sl").value = ev.sl_pct;
+  $("f-save").textContent = "Save changes";
+  syncForm(); preview();
+  $("ev-dialog").showModal();
+  $("f-limit").focus(); $("f-limit").select();
+}
+
+function closeForm() { $("ev-dialog").close(); }
+
+function formBody() {
+  const b = { exchange: form.inst.exchange, tradingsymbol: form.inst.symbol, side: form.side, sizing_mode: form.sizing,
+              limit_price: $("f-limit").value.trim(), target_pct: $("f-tgt").value.trim(), sl_pct: $("f-sl").value.trim() };
+  if (form.sizing === "AUTO") b.capital = $("f-cap").value.trim(); else b.quantity = $("f-qty").value.trim();
+  return b;
+}
+
+function schedulePreview() { clearTimeout(form.timer); form.timer = setTimeout(preview, 200); }
+
+async function preview() {
+  const box = $("f-preview"), err = $("f-err");
+  const b = formBody();
+  const missing = !b.limit_price ? "limit price" : form.sizing === "AUTO" && !b.capital ? "capital"
+    : form.sizing === "MANUAL" && !b.quantity ? "quantity" : null;
+  if (missing) {
+    box.replaceChildren(el("div", { class: "muted", style: "grid-column:1/-1" }, `Enter the ${missing} to see quantity and exit prices.`));
+    err.textContent = "";
+    $("f-save").disabled = form.mode === "add";
+    return;
+  }
+  try {
+    const r = await send("POST", "/api/events/preview", formBody());
+    form.tick = r.tick_size; form.lot = r.lot_size; syncForm();
+    const cell = (k, v) => el("div", {}, el("span", {}, k), el("b", {}, v));
+    box.replaceChildren(
+      cell("Quantity", r.quantity + (form.lot > 1 ? ` (${r.lots} lot${r.lots === 1 ? "" : "s"})` : "")),
+      cell("Exposure", "₹" + fmt(Number(r.exposure))), cell("Capital used", "₹" + fmt(Number(r.capital_used))),
+      cell("Target", fmt(Number(r.target_price))), cell("SL trigger", fmt(Number(r.sl_trigger))), cell("SL limit", fmt(Number(r.sl_limit))));
+    err.textContent = r.problem || "";
+    $("f-save").disabled = false;
+  } catch (e) {
+    box.replaceChildren(el("div", { class: "muted", style: "grid-column:1/-1" }, "Fill in the fields to see quantity and exit prices."));
+    err.textContent = e.message || "";
+    $("f-save").disabled = form.mode === "add";
+  }
+}
+
+async function saveForm() {
+  try {
+    if (form.mode === "add") {
+      await send("POST", "/api/events", formBody());
+      store.set("lastSizing", form.sizing);
+      if (form.sizing === "AUTO") store.set("lastCapital", $("f-cap").value.trim());
+      toast(`${form.inst.symbol} added to the Event Page (${form.side.toLowerCase()})`);
+    } else {
+      await send("PATCH", `/api/events/${form.eventId}`, { limit_price: $("f-limit").value.trim(),
+        target_pct: $("f-tgt").value.trim(), sl_pct: $("f-sl").value.trim() });
+      toast(`${form.inst.symbol} updated`);
+    }
+    closeForm();
+    reloadTrading();
+  } catch (e) { $("f-err").textContent = e.message; }
+}
+
+// ------------------------------------------------------------ Event Page
+
+let events = [], trades = [];
+const margins = {};
+const money = v => v == null ? "—" : "₹" + fmt(Number(v));
+
+async function reloadTrading() {
+  clearTimeout(reloadTrading.t);
+  reloadTrading.t = setTimeout(async () => {
+    try { [events, trades] = await Promise.all([api("/api/events"), api("/api/trades")]); } catch (e) { return; }
+    renderEvents(); renderPositions(); loadActivity();
+  }, 60);
+}
+
+function renderEvents() {
+  for (const side of ["LONG", "SHORT"]) {
+    const rows = events.filter(e => e.side === side);
+    const box = $(side === "LONG" ? "ev-long" : "ev-short");
+    $(side === "LONG" ? "c-long" : "c-short").textContent = rows.length ? `${rows.length}` : "";
+    if (!rows.length) { box.replaceChildren(el("div", { class: "empty" }, `No ${side.toLowerCase()} entries planned.`)); continue; }
+    box.replaceChildren(el("table", { class: "q" },
+      el("thead", {}, el("tr", {}, ...["Instrument", "LTP", "Limit", "Qty", "Exposure", "Margin", "Target", "Stop-loss", ""].map((h, i) =>
+        el("th", { class: "nosort" + (i > 0 && i < 8 ? " num" : "") }, h)))),
+      el("tbody", {}, rows.map(ev => {
+        const m = margins[ev.id];
+        const marginCell = el("td", { class: "num", id: `m-${ev.id}` }, m ? marginText(m) : "…");
+        const blocked = !!ev.problem || (m && m.sufficient === false);
+        return el("tr", {},
+          el("td", {}, el("div", { class: "sym" }, ev.tradingsymbol, el("span", { class: "ex" }, ev.exchange)),
+            el("div", { class: "co" }, ev.sizing_mode === "AUTO" ? `Auto · ₹${fmt(Number(ev.capital))} capital` : "Manual qty")),
+          pc("td", ev.instrument_token, "ltp"),
+          el("td", { class: "num" }, fmt(Number(ev.limit_price))),
+          el("td", { class: "num" }, ev.problem ? el("span", { class: "note-err", title: ev.problem }, "0") : String(ev.quantity)),
+          el("td", { class: "num" }, money(ev.exposure)),
+          marginCell,
+          el("td", { class: "num" }, el("div", { class: "two" }, fmt(Number(ev.target_price)), el("small", {}, `+${ev.target_pct}%`))),
+          el("td", { class: "num" }, el("div", { class: "two" }, `${fmt(Number(ev.sl_trigger))} / ${fmt(Number(ev.sl_limit))}`, el("small", {}, `−${ev.sl_pct}% · trigger / limit`))),
+          el("td", { class: "acts" }, el("span", { style: "display:inline-flex;gap:4px;align-items:center" },
+            el("button", { class: "btn sm " + (side === "LONG" ? "buy" : "sell"), disabled: blocked,
+              title: ev.problem || (m && m.sufficient === false ? "Insufficient margin" : `Place MIS limit ${side === "LONG" ? "buy" : "sell"} at ${ev.limit_price}`),
+              onclick: e => placeEvent(ev, e.currentTarget) }, side === "LONG" ? "Buy" : "Sell"),
+            el("button", { class: "icon-btn", title: "Modify limit, target %, stop-loss %", onclick: () => openModifyForm(ev) }, icon("edit")),
+            el("button", { class: "icon-btn", title: "Remove this row (cancels nothing)", onclick: () => removeEvent(ev) }, icon("x")))));
+      }))));
+    rows.forEach(fetchMargin);
+  }
+  const n = events.length;
+  $("n-events").hidden = !n; $("n-events").textContent = n;
+}
+
+function marginText(m) {
+  if (m.error) return el("span", { class: "note-err", title: m.error }, "unavailable");
+  if (m.required == null) return "—";
+  return el("div", { class: "two" }, el("span", { class: m.sufficient ? "" : "down" }, money(m.required)),
+    el("small", {}, `of ${money(m.available)} free`));
+}
+
+async function fetchMargin(ev) {
+  const key = `${ev.limit_price}|${ev.quantity}`;
+  if (margins[ev.id] && margins[ev.id].key === key) return;
+  try { margins[ev.id] = { ...(await api(`/api/events/${ev.id}/margin`)), key }; }
+  catch (e) { margins[ev.id] = { error: e.message, key }; }
+  const cell = $(`m-${ev.id}`);
+  if (cell) { cell.replaceChildren(marginText(margins[ev.id])); if (margins[ev.id].sufficient === false) renderEvents(); }
+}
+
+async function placeEvent(ev, btn) {
+  btn.disabled = true;
+  const verb = ev.side === "LONG" ? "Buy" : "Sell";
+  try {
+    await send("POST", `/api/events/${ev.id}/place`);
+    toast(`${verb} ${ev.quantity} ${ev.tradingsymbol} @ ${ev.limit_price} placed` + (statusMode === "DRY_RUN" ? " (simulated)" : ""));
+  } catch (e) { fail(e); btn.disabled = false; }
+  reloadTrading();
+}
+
+async function removeEvent(ev) {
+  try { await send("DELETE", `/api/events/${ev.id}`); toast(`Removed ${ev.tradingsymbol} from the Event Page`); } catch (e) { fail(e); }
+  reloadTrading();
+}
+
+// ------------------------------------------------------------ Position Page
+
+const openDetails = new Set();
+const FLAG_TEXT = { OVER_CLOSED: "Over-closed", MISMATCH: "Position mismatch", UNPROTECTED: "Unprotected" };
+
+function paintPnl(e, p) {
+  const t = trades.find(x => String(x.id) === e.dataset.trade);
+  if (!t) return;
+  const sign = t.side === "LONG" ? 1 : -1;
+  const avg = Number(t.average_price || 0);
+  let pnl = Number(t.realized_pnl || 0);
+  if (t.open_quantity && p) pnl += sign * t.open_quantity * (p.ltp - avg);
+  const used = t.filled_quantity * avg / 5;
+  if (!t.filled_quantity) { e.textContent = "—"; e.className = "num"; return; }
+  e.textContent = e.dataset.f === "pnl" ? signed(pnl) : used ? signed(pnl / used * 100, "%") : "—";
+  e.className = "num " + dir(pnl);
+}
+
+function pnlCell(t, field) {
+  const e = el("td", { class: "num", "data-tok": t.instrument_token, "data-f": field, "data-trade": t.id });
+  paintPnl(e, prices[t.instrument_token]);
+  return e;
+}
+
+function statusBadge(t) {
+  const cls = { PENDING: "pending", PARTIAL: "partial", OPEN: "open", CLOSED: "closed", OVER_CLOSED: "bad", REJECTED: "bad", CANCELLED: "closed" }[t.status] || "";
+  return el("span", { class: "badge " + cls }, t.status.replace("_", " ").toLowerCase());
+}
+
+function legCell(leg, kind) {
+  if (!leg) return el("td", {}, el("span", { class: "leg off" }, "—"));
+  const st = leg.status;
+  const price = kind === "SL" ? `${fmt(Number(leg.trigger))} / ${fmt(Number(leg.price))}` : fmt(Number(leg.price));
+  let label = { "TRIGGER PENDING": "Waiting", OPEN: kind === "SL" ? "Triggered" : "Open", COMPLETE: "Filled", CANCELLED: "Cancelled", REJECTED: "Rejected" }[st] || st.toLowerCase();
+  if (leg.filled && st !== "COMPLETE") label += ` ${leg.filled}/${leg.quantity}`;
+  const cls = st === "COMPLETE" ? "done" : st === "REJECTED" ? "bad" : st === "CANCELLED" ? "off" : "";
+  return el("td", {}, el("div", { class: "leg two " + cls, title: leg.message || "" },
+    el("span", {}, el("span", { class: "st" }, label), ` × ${leg.quantity}`), el("small", {}, price)));
+}
+
+function tradeRows(t, showSim) {
+  const time = t.entry_time || t.created_at;
+  const row = el("tr", { class: "clickable" + (t.flag ? " warn-row" : ""), onclick: e => {
+      if (e.target.closest("button")) return;
+      openDetails.has(t.id) ? openDetails.delete(t.id) : openDetails.add(t.id); renderPositions(); } },
+    el("td", {}, el("div", { class: "sym" }, t.tradingsymbol, el("span", { class: "ex" }, t.exchange)),
+      t.flag ? el("div", { class: "note-err" }, FLAG_TEXT[t.flag] || t.flag) : null),
+    el("td", {}, el("span", { class: "badge " + t.side.toLowerCase() }, t.side.toLowerCase())),
+    el("td", {}, statusBadge(t)),
+    el("td", { class: "num" }, fmt(Number(t.limit_price))),
+    el("td", { class: "num" }, t.average_price ? fmt(Number(t.average_price)) : "—"),
+    el("td", { class: "num" }, `${t.filled_quantity} / ${t.quantity}`),
+    pc("td", t.instrument_token, "ltp"),
+    pnlCell(t, "pnl"), pnlCell(t, "pnlpct"),
+    legCell(t.stoploss, "SL"), legCell(t.target, "T"),
+    el("td", { class: "num muted" }, new Date(time).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })),
+    el("td", { class: "acts" }, t.cancellable ? el("button", { class: "btn sm", title: "Cancel the unfilled part of the entry",
+      onclick: () => cancelTrade(t) }, t.filled_quantity ? "Cancel rest" : "Cancel") : null));
+  if (!openDetails.has(t.id)) return [row];
+  const detail = el("tr", { class: "detail" }, el("td", { colspan: 13 }, el("table", { class: "mini" },
+    el("thead", {}, el("tr", {}, ...["Order", "Role", "Type", "Qty", "Filled", "Price", "Trigger", "Status", ""].map(h => el("th", {}, h)))),
+    el("tbody", {}, t.orders.map(o => el("tr", {},
+      el("td", { class: "muted" }, o.order_id), el("td", {}, o.role), el("td", {}, `${o.transaction_type} ${o.order_type}`),
+      el("td", {}, String(o.quantity)), el("td", {}, String(o.filled)), el("td", {}, o.price || "—"), el("td", {}, o.trigger || "—"),
+      el("td", {}, o.status),
+      el("td", {}, showSim && !["COMPLETE", "CANCELLED", "REJECTED"].includes(o.status)
+        ? el("button", { class: "act-btn", title: "DRY RUN: simulate a fill", onclick: () => simFill(o) }, "Sim fill") : null)))))));
+  return [row, detail];
+}
+
+function renderPositions() {
+  const pending = trades.filter(t => t.status === "PENDING");
+  const done = trades.filter(t => ["CANCELLED", "REJECTED"].includes(t.status) && !t.filled_quantity);
+  const exec = trades.filter(t => !pending.includes(t) && !done.includes(t));
+  const sim = statusMode === "DRY_RUN";
+  const head = () => el("thead", {}, el("tr", {}, ...["Instrument", "Side", "Status", "Limit", "Avg fill", "Filled", "LTP", "P&L ₹", "P&L %", "Stop-loss", "Target", "Time", ""]
+    .map((h, i) => el("th", { class: "nosort" + ([3, 4, 5, 6, 7, 8, 11].includes(i) ? " num" : "") }, h))));
+  const fill = (id, rows, empty) => $(id).replaceChildren(rows.length
+    ? el("table", { class: "q" }, head(), el("tbody", {}, rows.flatMap(t => tradeRows(t, sim))))
+    : el("div", { class: "empty" }, empty));
+  fill("pos-pending", pending, "No pending entries.");
+  fill("pos-exec", exec, "No executed trades today.");
+  fill("pos-done", done, "");
+  $("box-done").hidden = !done.length;
+  $("c-pending").textContent = pending.length || ""; $("c-exec").textContent = exec.length || ""; $("c-done").textContent = done.length || "";
+  const realized = exec.reduce((a, t) => a + Number(t.realized_pnl || 0), 0);
+  $("pnl-total").textContent = exec.length ? `Realized ${signed(realized)}` : "";
+  const live = trades.filter(t => ["PENDING", "PARTIAL", "OPEN", "OVER_CLOSED"].includes(t.status)).length;
+  $("n-pos").hidden = !live; $("n-pos").textContent = live;
+}
+
+async function cancelTrade(t) {
+  try { await send("POST", `/api/trades/${t.id}/cancel`); toast(`Cancel sent for ${t.tradingsymbol}`); } catch (e) { fail(e); }
+  reloadTrading();
+}
+
+async function simFill(o) {
+  const left = o.quantity - o.filled;
+  const q = prompt(`Simulate a fill for ${o.role} ${o.order_id}\nQuantity (1-${left}):`, String(left));
+  if (!q) return;
+  const price = prompt("Fill price (blank = order price):", "") || null;
+  try { await send("POST", "/api/sim/fill", { order_id: o.order_id, quantity: Number(q), price }); } catch (e) { fail(e); }
+}
+
+async function loadActivity() {
+  let rows = [];
+  try { rows = await api("/api/audit?limit=60"); } catch (e) { return; }
+  const bad = new Set(["OVER_CLOSED", "MISMATCH", "UNPROTECTED", "ENTRY_FAILED", "CANCEL_FAILED", "RESIZE_FAILED"]);
+  $("activity").replaceChildren(...rows.map(r => el("div", {},
+    el("span", { class: "muted" }, new Date(r.ts).toLocaleTimeString("en-IN")),
+    el("span", { class: "k" + (bad.has(r.kind) ? " bad" : "") }, r.kind.replace(/_/g, " ").toLowerCase()),
+    el("span", { class: "muted" }, r.trade_id ? `#${r.trade_id}` : ""),
+    el("span", {}, r.message))));
+  if (!rows.length) $("activity").replaceChildren(el("div", { class: "muted", style: "display:block" }, "Nothing yet today."));
 }
 
 // ------------------------------------------------------------ diagnostics
@@ -749,11 +1176,13 @@ function setChip(id, state, tip) {
 }
 
 let lastSig = "";
+let statusMode = "DRY_RUN";
 async function refreshStatus() {
   let s;
   try { s = await (await fetch("/api/status")).json(); }
   catch (e) { setChip("c-api", false, "Local server unreachable"); return; }
 
+  statusMode = s.mode;
   const m = $("mode");
   m.textContent = s.mode === "LIVE" ? "LIVE" : "DRY RUN";
   m.className = "mode " + (s.mode === "LIVE" ? "live" : "dry");
@@ -793,6 +1222,7 @@ async function refreshStatus() {
 route();
 connectWs();
 loadIndices().then(loadWatchlists);
+reloadTrading();
 refreshStatus();
 setInterval(refreshStatus, 5000);
 </script>

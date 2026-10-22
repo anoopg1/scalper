@@ -3,8 +3,9 @@
 Manual intraday scalping UI for NSE equities and index F&O on Zerodha Kite Connect.
 Entries happen only when you click Buy/Sell. All orders are MIS. Fixed 5x leverage.
 
-**Status: Stage 3 of 7.** Kite login, read-only calls, and the Watchlist Page with indices,
-constituents and live prices. There is no order code yet.
+**Status: Stage 4 of 7.** Watchlist, Event and Position pages with the trade engine, in
+**DRY_RUN only**. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
+live mode is approved (Stage 7).
 
 ## Setup
 
@@ -69,6 +70,30 @@ edit that file and restart. Constituents re-download automatically when older th
 keeps the previous list and shows the error under that index. Each downloaded CSV is saved in
 `data/constituents/` so you can check where a list came from.
 
+## Event Page → Position Page
+
+1. In the Watchlist, click **Event** on an instrument (it stays in the watchlist). Choose
+   side, limit price (on the instrument's tick), Manual quantity or Auto capital (5x), and target %
+   / stop-loss % (defaults 0.5 / 0.3). The form previews quantity, exposure and exit prices.
+2. Each Event row shows required margin from Kite's order-margins endpoint against your free
+   margin. Buy/Sell is disabled when margin is insufficient. **Modify** changes limit, target % and
+   SL % only; **Remove** deletes the row and cancels nothing.
+3. **Buy/Sell** places an MIS limit entry and moves the row to Positions as Pending.
+4. When the entry fills, the program places a target (limit) and a stop-loss (stop-limit) sized
+   to the filled quantity, priced from the average fill:
+   - more fills: leg quantities are modified in place (prices unchanged);
+   - one leg fills fully: the other is cancelled;
+   - one leg fills partly: the other shrinks to the open quantity;
+   - before acting on any leg fill, the program re-reads the order book and positions. If the
+     trade is over-closed or the position disagrees, it flags the trade and places nothing.
+5. **Cancel** on Positions cancels only the unfilled part of an entry. Legs protecting the
+   filled part stay.
+
+In DRY_RUN, simulated orders fill against live ticks. Click a row on Positions to see its orders;
+**Sim fill** fills any open order partly or fully, for testing.
+
+Options are disabled in Phase 1 (NSE stocks and NFO futures only).
+
 ## Test
 
 ```sh
@@ -108,6 +133,9 @@ kite_scalp/
   watchlists.py     watchlist CRUD
   ticker.py         KiteTicker service (Twisted reactor thread <-> asyncio)
   prices.py         latest prices and push to browser WebSocket clients
+  events.py         Event Page rows: validation, sizing, preview
+  engine.py         trade state machine and protection logic
+  broker.py         order placement (DRY_RUN simulator; MIS only; 9 req/s throttle)
 config/
   indices.toml      indices and their constituent CSV sources
   app.py            FastAPI app

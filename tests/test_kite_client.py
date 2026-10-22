@@ -77,6 +77,6 @@ async def test_read_calls_pass_arguments_through():
     assert set(await g.ltp(["NSE:INFY", "NSE:TCS"])) == {"NSE:INFY", "NSE:TCS"}
     await g.quote(["NSE:INFY"])
     await g.margins("equity")
-    margin = await g.order_margins([{"exchange": "NSE", "tradingsymbol": "INFY"}])
+    margin = await g.order_margins([{"exchange": "NSE", "tradingsymbol": "INFY", "price": 100, "quantity": 50}])
     assert margin == [{"total": 1000.0}]
     assert [c[0] for c in g._kite.calls] == ["ltp", "quote", "margins", "order_margins"]

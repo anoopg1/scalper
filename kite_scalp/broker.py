@@ -1,0 +1,216 @@
+"""Order placement. Stage 4 has only the DRY_RUN simulator.
+
+Every order is product MIS, variety regular (rule 1). Order requests from this
+process share one throttle that stays under Kite's 10 requests/second.
+
+There is deliberately no live implementation yet: live order code is written
+only after the user approves live mode (Stage 7). create_app refuses
+DRY_RUN=false until then.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sqlite3
+from collections.abc import Callable
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from .throttle import RateLimiter
+
+log = logging.getLogger(__name__)
+
+PRODUCT = "MIS"
+VARIETY = "regular"
+ORDER_LIMIT = (9, 1.0)  # Kite allows 10 order requests per second per account
+
+TERMINAL = frozenset({"COMPLETE", "CANCELLED", "REJECTED"})
+ORDER_TYPES = frozenset({"LIMIT", "SL"})  # MARKET (with market protection) arrives with square-off
+
+
+class BrokerError(Exception):
+    pass
+
+
+def is_terminal(status: str | None) -> bool:
+    return status in TERMINAL
+
+
+class DryRunBroker:
+    """Simulates Kite's order book. Never calls any Kite endpoint.
+
+    Fills come from live prices (on_ticks) or explicitly from sim_fill, and are
+    reported through on_update in the same shape as Kite order updates.
+    """
+
+    dry_run = True
+
+    def __init__(self, conn: sqlite3.Connection, now: Callable[[], datetime],
+                 limiter: RateLimiter | None = None) -> None:
+        self.conn = conn
+        self.now = now
+        self.limiter = limiter or RateLimiter(*ORDER_LIMIT)
+        self.on_update: Callable[[dict[str, Any]], None] | None = None
+        self._orders: dict[str, dict[str, Any]] = {}
+        self._ltp: dict[int, Decimal] = {}
+        for row in conn.execute("SELECT data FROM sim_orders"):
+            o = json.loads(row["data"])
+            self._orders[o["order_id"]] = o
+        self._seq = len(self._orders)
+
+    # ------------------------------------------------------------ order API
+
+    async def place_order(self, *, exchange: str, tradingsymbol: str, instrument_token: int,
+                          transaction_type: str, quantity: int, order_type: str,
+                          price: Decimal | None = None, trigger_price: Decimal | None = None,
+                          tag: str | None = None) -> str:
+        await self.limiter.acquire()
+        if transaction_type not in ("BUY", "SELL"):
+            raise BrokerError(f"bad transaction_type {transaction_type!r}")
+        if order_type not in ORDER_TYPES:
+            raise BrokerError(f"order_type {order_type!r} not supported")
+        if quantity <= 0:
+            raise BrokerError("quantity must be > 0")
+        if price is None or (order_type == "SL" and trigger_price is None):
+            raise BrokerError("LIMIT needs price; SL needs price and trigger_price")
+        self._seq += 1
+        order_id = f"SIM{self.now():%y%m%d}{self._seq:05d}"
+        order = {
+            "order_id": order_id, "exchange": exchange, "tradingsymbol": tradingsymbol,
+            "instrument_token": instrument_token, "transaction_type": transaction_type,
+            "order_type": order_type, "product": PRODUCT, "variety": VARIETY,
+            "quantity": quantity, "filled_quantity": 0, "pending_quantity": quantity,
+            "price": str(price), "trigger_price": str(trigger_price) if trigger_price is not None else None,
+            "average_price": "0", "status": "TRIGGER PENDING" if order_type == "SL" else "OPEN",
+            "status_message": None, "tag": tag, "order_timestamp": self.now().isoformat(),
+            "triggered": False,
+        }
+        log.info("DRY_RUN place_order %s", {k: order[k] for k in (
+            "order_id", "exchange", "tradingsymbol", "transaction_type", "order_type", "quantity",
+            "price", "trigger_price", "product", "tag")})
+        self._orders[order_id] = order
+        self._save(order)
+        self._emit(order)
+        if instrument_token in self._ltp:
+            self._match(order, self._ltp[instrument_token], at_place=True)
+        return order_id
+
+    async def modify_order(self, order_id: str, *, quantity: int) -> None:
+        """Quantity-only modification, used by the program to resize protective legs."""
+        await self.limiter.acquire()
+        order = self._get(order_id)
+        if is_terminal(order["status"]):
+            raise BrokerError(f"order {order_id} is {order['status']}; cannot modify")
+        if quantity <= order["filled_quantity"]:
+            raise BrokerError(f"new quantity {quantity} must exceed filled {order['filled_quantity']}")
+        log.info("DRY_RUN modify_order %s quantity %s -> %s", order_id, order["quantity"], quantity)
+        order["quantity"] = quantity
+        order["pending_quantity"] = quantity - order["filled_quantity"]
+        self._save(order)
+        self._emit(order)
+
+    async def cancel_order(self, order_id: str) -> None:
+        await self.limiter.acquire()
+        order = self._get(order_id)
+        if is_terminal(order["status"]):
+            raise BrokerError(f"order {order_id} is {order['status']}; cannot cancel")
+        log.info("DRY_RUN cancel_order %s", order_id)
+        order["status"] = "CANCELLED"
+        order["pending_quantity"] = 0
+        self._save(order)
+        self._emit(order)
+
+    async def orders(self) -> list[dict[str, Any]]:
+        return [dict(o) for o in self._orders.values()]
+
+    async def positions(self) -> list[dict[str, Any]]:
+        """Net MIS quantity per instrument, like Kite's positions()['net']."""
+        net: dict[tuple[str, str], dict[str, Any]] = {}
+        for o in self._orders.values():
+            if not o["filled_quantity"]:
+                continue
+            key = (o["exchange"], o["tradingsymbol"])
+            p = net.setdefault(key, {"exchange": key[0], "tradingsymbol": key[1], "product": PRODUCT,
+                                     "instrument_token": o["instrument_token"], "quantity": 0})
+            sign = 1 if o["transaction_type"] == "BUY" else -1
+            p["quantity"] += sign * o["filled_quantity"]
+        return list(net.values())
+
+    # ------------------------------------------------------------ simulation
+
+    def sim_fill(self, order_id: str, quantity: int, price: Decimal) -> None:
+        """Fill part or all of an order (DRY_RUN testing aid)."""
+        order = self._get(order_id)
+        if is_terminal(order["status"]):
+            raise BrokerError(f"order {order_id} is {order['status']}")
+        pending = order["quantity"] - order["filled_quantity"]
+        if not 0 < quantity <= pending:
+            raise BrokerError(f"fill quantity must be 1..{pending}")
+        filled = order["filled_quantity"]
+        avg = Decimal(order["average_price"])
+        new_filled = filled + quantity
+        order["average_price"] = str(((avg * filled) + (price * quantity)) / new_filled)
+        order["filled_quantity"] = new_filled
+        order["pending_quantity"] = order["quantity"] - new_filled
+        order["status"] = "COMPLETE" if new_filled == order["quantity"] else "OPEN"
+        order["triggered"] = True
+        log.info("DRY_RUN fill %s %d @ %s (%d/%d)", order_id, quantity, price, new_filled, order["quantity"])
+        self._save(order)
+        self._emit(order)
+
+    def on_ticks(self, ticks: list[dict[str, Any]]) -> None:
+        """Match resting simulated orders against live prices."""
+        for t in ticks:
+            token, ltp = t.get("instrument_token"), t.get("last_price")
+            if token is None or ltp is None:
+                continue
+            price = Decimal(str(ltp))
+            self._ltp[int(token)] = price
+            for order in list(self._orders.values()):
+                if order["instrument_token"] == token and not is_terminal(order["status"]):
+                    self._match(order, price, at_place=False)
+
+    def _match(self, order: dict[str, Any], ltp: Decimal, at_place: bool) -> None:
+        buy = order["transaction_type"] == "BUY"
+        limit = Decimal(order["price"])
+        if order["order_type"] == "SL" and not order["triggered"]:
+            trigger = Decimal(order["trigger_price"])
+            if (buy and ltp >= trigger) or (not buy and ltp <= trigger):
+                order["triggered"] = True
+                order["status"] = "OPEN"
+                self._save(order)
+                self._emit(order)
+            else:
+                return
+        marketable = (buy and ltp <= limit) or (not buy and ltp >= limit)
+        if not marketable:
+            return
+        # A resting limit fills at its price; an order that is marketable on arrival
+        # (or a stop-limit just triggered) fills at the current price.
+        fill_at = ltp if at_place or order["order_type"] == "SL" else limit
+        self.sim_fill(order["order_id"], order["quantity"] - order["filled_quantity"], fill_at)
+
+    # ------------------------------------------------------------ helpers
+
+    def _get(self, order_id: str) -> dict[str, Any]:
+        try:
+            return self._orders[order_id]
+        except KeyError:
+            raise BrokerError(f"unknown order {order_id}") from None
+
+    def _save(self, order: dict[str, Any]) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO sim_orders(order_id, data) VALUES (?, ?)",
+                          (order["order_id"], json.dumps(order)))
+
+    def _emit(self, order: dict[str, Any]) -> None:
+        """Deliver an order update asynchronously, as Kite's WebSocket would."""
+        if self.on_update is None:
+            return
+        update = {k: v for k, v in order.items() if k != "triggered"}
+        try:
+            asyncio.get_running_loop().call_soon(self.on_update, update)
+        except RuntimeError:
+            self.on_update(update)

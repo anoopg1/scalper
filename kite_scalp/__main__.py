@@ -6,7 +6,7 @@ import sys
 
 import uvicorn
 
-from .app import create_app
+from .app import LiveModeNotApproved, create_app
 from .config import ConfigError, load_settings
 from .logging_setup import setup_logging
 
@@ -18,7 +18,12 @@ def main() -> int:
         print(f"Config error: {exc}", file=sys.stderr)
         return 2
     setup_logging(settings.log_dir, settings.timezone, settings.log_level)
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=None)
+    try:
+        app = create_app(settings)
+    except LiveModeNotApproved as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    uvicorn.run(app, host=settings.host, port=settings.port, log_config=None)
     return 0
 
 

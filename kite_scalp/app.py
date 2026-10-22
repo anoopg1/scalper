@@ -1,6 +1,5 @@
-"""FastAPI app. Stage 3: login, read-only Kite calls, watchlists, indices, live prices.
-
-No order endpoints yet.
+"""FastAPI app. Stage 4: login, read-only Kite calls, watchlists, indices, live prices,
+Event Page and Position Page with the trade engine, in DRY_RUN only.
 
 Endpoints are async so all DB/state access stays on the event-loop thread.
 """
@@ -13,6 +12,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +24,12 @@ from pydantic import BaseModel
 from . import __version__
 from . import constituents as cons
 from . import instruments as inst
+from . import events as evs
 from . import watchlists as wl
+from .broker import BrokerError, DryRunBroker
 from .config import Settings
 from .db import open_db, schema_version
+from .engine import EngineError, TradeEngine
 from .kite_client import KiteGateway
 from .kite_errors import ErrorKind, KiteCallError
 from .prices import PriceHub
@@ -37,6 +40,7 @@ log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 
 PROBE_INTERVAL_S = 30
+ORDER_POLL_INTERVAL_S = 3
 MAX_LTP_KEYS = 1000
 MAX_QUOTE_KEYS = 500
 
@@ -63,6 +67,16 @@ class ItemBody(BaseModel):
     tradingsymbol: str
 
 
+class SimFillBody(BaseModel):
+    order_id: str
+    quantity: int
+    price: str | None = None
+
+
+class LiveModeNotApproved(RuntimeError):
+    pass
+
+
 class AppState:
     def __init__(
         self,
@@ -85,7 +99,11 @@ class AppState:
             kite_factory=kite_factory, on_token_invalid=self._token_invalid,
         )
         self.prices = PriceHub()
-        self.ticker = TickerService(self.prices.update_from_ticks, now,
+        self.broker = DryRunBroker(self.db, now)
+        self.engine = TradeEngine(self.db, self.broker, now, notify=self.notify_trades)
+        self._placing: set[int] = set()
+        self._notify_pending = False
+        self.ticker = TickerService(self._on_ticks, now,
                                     ticker_factory=ticker_factory, call_in_reactor=call_in_reactor)
         self.index_config = cons.load_index_config(settings.indices_config)
         self.csv_fetcher = csv_fetcher
@@ -109,6 +127,55 @@ class AppState:
         task = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def _on_ticks(self, ticks: list[dict[str, Any]]) -> None:
+        self.prices.update_from_ticks(ticks)
+        self.broker.on_ticks(ticks)  # DRY_RUN: simulated orders fill against live prices
+
+    def notify_trades(self) -> None:
+        """Tell browsers that trades/events changed (coalesced)."""
+        if self._notify_pending:
+            return
+        self._notify_pending = True
+
+        async def push() -> None:
+            await asyncio.sleep(0.05)
+            self._notify_pending = False
+            await self.prices.broadcast({"type": "trades"})
+
+        self.spawn(push())
+        if not self.background_tasks:
+            self._notify_pending = False
+
+    # ------------------------------------------------------------ orders
+
+    async def margin_check(self, ev: dict[str, Any]) -> dict[str, object]:
+        """Required margin (Kite order margins) vs available equity margin."""
+        result = await self.gateway.order_margins(evs.margin_params(ev))
+        paise = Decimal("0.01")
+        required = Decimal(str(result[0]["total"])).quantize(paise)
+        margins = await self.gateway.margins("equity")
+        available = Decimal(str(margins["net"])).quantize(paise)
+        return {"required": str(required), "available": str(available),
+                "sufficient": required <= available}
+
+    async def place_event(self, event_id: int) -> int:
+        if event_id in self._placing:
+            raise EngineError("this row is already being placed", 409)
+        self._placing.add(event_id)
+        try:
+            ev = evs.get(self.db, event_id)
+            if ev.get("problem"):
+                raise EngineError(ev["problem"], 409)
+            check = await self.margin_check(ev)
+            if not check["sufficient"]:
+                raise EngineError(f"Insufficient margin: required {check['required']}, "
+                                  f"available {check['available']}", 409)
+            trade_id = await self.engine.place_entry(ev)
+            evs.delete(self.db, event_id)  # the row moves to the Position Page
+            return trade_id
+        finally:
+            self._placing.discard(event_id)
 
     # ------------------------------------------------------------ session
 
@@ -284,6 +351,18 @@ def create_app(
 ) -> FastAPI:
     now = now or (lambda: datetime.now(settings.timezone))
 
+    if not settings.dry_run:
+        raise LiveModeNotApproved(
+            "DRY_RUN=false: live order code is not available until you approve live mode (Stage 7). "
+            "Set DRY_RUN=true.")
+
+    async def order_poll_loop(state: AppState) -> None:
+        """Backup for dropped order updates."""
+        while True:
+            await asyncio.sleep(ORDER_POLL_INTERVAL_S)
+            with contextlib.suppress(Exception):
+                await state.engine.poll()
+
     async def probe_loop(state: AppState) -> None:
         await state.refresh_constituents()
         while True:
@@ -303,8 +382,8 @@ def create_app(
             settings.protection_mode, settings.db_path, state.login_needed,
         )
         state.ensure_ticker()
-        tasks = [asyncio.create_task(probe_loop(state)), asyncio.create_task(state.prices.run())] \
-            if background_tasks else []
+        tasks = [asyncio.create_task(probe_loop(state)), asyncio.create_task(state.prices.run()),
+                 asyncio.create_task(order_poll_loop(state))] if background_tasks else []
         try:
             yield
         finally:
@@ -313,6 +392,7 @@ def create_app(
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             state.ticker.stop()
+            await state.engine.wait_idle()
             state.db.close()
 
     app = FastAPI(title="kite-scalp", version=__version__, lifespan=lifespan)
@@ -326,6 +406,14 @@ def create_app(
 
     @app.exception_handler(wl.WatchlistError)
     async def watchlist_error(request: Request, exc: wl.WatchlistError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(evs.EventError)
+    async def event_error(request: Request, exc: evs.EventError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(EngineError)
+    async def engine_error(request: Request, exc: EngineError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
     # ------------------------------------------------------------ pages & status
@@ -474,6 +562,89 @@ def create_app(
         state = st(request)
         wl.remove_item(state.db, watchlist_id, item_id)
         state.update_subscriptions()
+
+    # ------------------------------------------------------------ Event Page
+
+    @app.get("/api/events")
+    async def list_events(request: Request) -> list[dict[str, Any]]:
+        return evs.list_all(st(request).db)
+
+    @app.post("/api/events/preview")
+    async def preview_event(request: Request) -> dict[str, Any]:
+        """Validate an add-form body and return quantity, exposure and exit prices. Saves nothing."""
+        f = evs.validate(st(request).db, await request.json())
+        return {"tick_size": str(f["tick_size"]), "lot_size": f["lot_size"], **f["computed"]}
+
+    @app.post("/api/events", status_code=201)
+    async def create_event(request: Request) -> dict[str, Any]:
+        state = st(request)
+        new_id = evs.create(state.db, await request.json(), state.now())
+        state.notify_trades()
+        return evs.get(state.db, new_id)
+
+    @app.patch("/api/events/{event_id}")
+    async def modify_event(request: Request, event_id: int) -> dict[str, Any]:
+        state = st(request)
+        evs.modify(state.db, event_id, await request.json(), state.now())
+        state.notify_trades()
+        return evs.get(state.db, event_id)
+
+    @app.delete("/api/events/{event_id}", status_code=204)
+    async def remove_event(request: Request, event_id: int) -> None:
+        state = st(request)
+        evs.delete(state.db, event_id)
+        state.notify_trades()
+
+    @app.get("/api/events/{event_id}/margin")
+    async def event_margin(request: Request, event_id: int) -> dict[str, object]:
+        state = st(request)
+        ev = evs.get(state.db, event_id)
+        if ev.get("problem"):
+            return {"required": None, "available": None, "sufficient": False, "problem": ev["problem"]}
+        return await state.margin_check(ev)
+
+    @app.post("/api/events/{event_id}/place", status_code=201)
+    async def place_event(request: Request, event_id: int) -> dict[str, object]:
+        """Buy (long rows) or Sell (short rows): places the MIS limit entry."""
+        trade_id = await st(request).place_event(event_id)
+        return {"trade_id": trade_id}
+
+    # ------------------------------------------------------------ Position Page
+
+    @app.get("/api/trades")
+    async def trades(request: Request) -> list[dict[str, Any]]:
+        state = st(request)
+        return state.engine.trades_view(state.now().date().isoformat())
+
+    @app.post("/api/trades/{trade_id}/cancel")
+    async def cancel_trade(request: Request, trade_id: int) -> dict[str, object]:
+        """Cancel the unfilled part of the entry (rule 10)."""
+        await st(request).engine.cancel_entry(trade_id)
+        return {"ok": True}
+
+    @app.get("/api/audit")
+    async def audit(request: Request, limit: int = 100) -> list[dict[str, Any]]:
+        rows = st(request).db.execute(
+            "SELECT ts, kind, trade_id, order_id, message FROM audit_log ORDER BY id DESC LIMIT ?",
+            (min(max(limit, 1), 500),))
+        return [dict(r) for r in rows]
+
+    @app.post("/api/sim/fill")
+    async def sim_fill(request: Request, body: SimFillBody) -> dict[str, object]:
+        """DRY_RUN testing aid: fill part or all of a simulated order."""
+        state = st(request)
+        if not state.broker.dry_run:
+            raise HTTPException(403, "simulated fills exist only in DRY_RUN")
+        book = {o["order_id"]: o for o in await state.broker.orders()}
+        order = book.get(body.order_id)
+        if order is None:
+            raise HTTPException(404, "unknown order")
+        try:
+            price = Decimal(body.price) if body.price else Decimal(order["price"])
+            state.broker.sim_fill(body.order_id, body.quantity, price)
+        except (BrokerError, ArithmeticError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}
 
     return app
 

@@ -198,9 +198,9 @@ def test_instrument_refresh_and_search(env):
     with client() as c:
         assert c.post("/api/instruments/refresh").status_code == 401
         login(c)
-        assert c.post("/api/instruments/refresh").json() == {"NSE": 3, "NFO": 1}
+        assert c.post("/api/instruments/refresh").json() == {"NSE": 3, "NFO": 2}
         s = c.get("/api/status").json()["instruments"]
-        assert s["counts"] == {"NSE": 3, "NFO": 1} and s["fetched_on"]["NSE"] == "2026-10-22"
+        assert s["counts"] == {"NSE": 3, "NFO": 2} and s["fetched_on"]["NSE"] == "2026-10-22"
         hits = c.get("/api/instruments/search?q=RELI").json()
         assert hits[0]["key"] == "NSE:RELIANCE" and hits[0]["tick_size"] == "0.1"
         assert c.get("/api/instruments/search?q=x&exchange=MCX").status_code == 400
@@ -315,3 +315,113 @@ async def test_seed_prices_uses_rest_quote_for_missing_tokens(env):
         quoted = [args for name, args in fakes[0].calls if name == "quote"]
         assert quoted and {"NSE:NIFTY 50", "NSE:INFY", "NSE:RELIANCE"} <= set(quoted[-1])
         assert state.prices.missing({256265, 408065, 738561}) == set()
+
+
+# ---------------------------------------------------------------- Stage 4
+
+
+def test_live_mode_is_refused_until_approved(tmp_path):
+    from kite_scalp.app import LiveModeNotApproved
+    settings = load_settings(env_file=tmp_path / "none", environ={"DB_PATH": str(tmp_path / "x"),
+                                                                  "DRY_RUN": "false"})
+    with pytest.raises(LiveModeNotApproved):
+        create_app(settings)
+
+
+def _ready(c):
+    login(c)
+    c.post("/api/instruments/refresh")
+
+
+NEW_EVENT = {"exchange": "NSE", "tradingsymbol": "RELIANCE", "side": "LONG", "limit_price": "1209.0",
+             "sizing_mode": "AUTO", "capital": "10000"}
+
+
+def test_event_preview_create_modify_remove(env):
+    _, _, _, client = env
+    with client() as c:
+        _ready(c)
+        prev = c.post("/api/events/preview", json=NEW_EVENT).json()
+        assert prev["quantity"] == 41 and prev["tick_size"] == "0.1"
+        assert c.post("/api/events/preview", json={**NEW_EVENT, "limit_price": "1209.05"}).status_code == 400
+        assert c.get("/api/events").json() == []
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        assert ev["side"] == "LONG" and ev["quantity"] == 41
+        ev = c.patch(f"/api/events/{ev['id']}", json={"limit_price": "1000.0", "sl_pct": "0.4"}).json()
+        assert ev["quantity"] == 50 and ev["sl_pct"] == "0.4"
+        assert c.patch(f"/api/events/{ev['id']}", json={"capital": "1"}).status_code == 400
+        assert c.delete(f"/api/events/{ev['id']}").status_code == 204
+        assert c.get("/api/events").json() == []
+
+
+def test_margin_endpoint_and_insufficient_margin_blocks_order(env):
+    _, _, fakes, client = env
+    with client() as c:
+        _ready(c)
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        m = c.get(f"/api/events/{ev['id']}/margin").json()
+        assert m["sufficient"] is True and float(m["required"]) == pytest.approx(41 * 1209 / 5)
+        fakes[0].available_margin = 5000.0
+        r = c.post(f"/api/events/{ev['id']}/place")
+        assert r.status_code == 409 and "Insufficient margin" in r.json()["detail"]
+        assert c.get("/api/trades").json() == [] and len(c.get("/api/events").json()) == 1
+
+
+def test_buy_moves_row_to_positions_and_full_flow(env):
+    _, _, _, client = env
+    with client() as c:
+        _ready(c)
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        tid = c.post(f"/api/events/{ev['id']}/place").json()["trade_id"]
+        assert c.get("/api/events").json() == []           # row moved off the Event Page
+        state = c.app.state.s
+        c.portal.call(state.engine.wait_idle)
+        (t,) = c.get("/api/trades").json()
+        assert t["id"] == tid and t["status"] == "PENDING" and t["cancellable"] and t["dry_run"]
+
+        # simulate a partial fill, then the rest, then the target
+        entry = t["entry"]["order_id"]
+        assert c.post("/api/sim/fill", json={"order_id": entry, "quantity": 20}).status_code == 200
+        c.portal.call(state.engine.wait_idle)
+        t = c.get("/api/trades").json()[0]
+        assert t["status"] == "PARTIAL" and t["target"]["quantity"] == 20 and t["stoploss"]["quantity"] == 20
+        c.post("/api/sim/fill", json={"order_id": entry, "quantity": 21})
+        c.portal.call(state.engine.wait_idle)
+        t = c.get("/api/trades").json()[0]
+        assert t["status"] == "OPEN" and t["target"]["quantity"] == 41
+        c.post("/api/sim/fill", json={"order_id": t["target"]["order_id"], "quantity": 41})
+        c.portal.call(state.engine.wait_idle)
+        t = c.get("/api/trades").json()[0]
+        assert t["status"] == "CLOSED" and t["stoploss"]["status"] == "CANCELLED"
+        assert float(t["realized_pnl"]) == pytest.approx(41 * (1215.1 - 1209.0))
+        kinds = [a["kind"] for a in c.get("/api/audit").json()]
+        assert "ENTRY_PLACED" in kinds and "LEG_PLACED" in kinds and "LEG_CANCEL" in kinds
+
+
+def test_cancel_unfilled_entry_via_api(env):
+    _, _, _, client = env
+    with client() as c:
+        _ready(c)
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        tid = c.post(f"/api/events/{ev['id']}/place").json()["trade_id"]
+        c.portal.call(c.app.state.s.engine.wait_idle)
+        assert c.post(f"/api/trades/{tid}/cancel").status_code == 200
+        c.portal.call(c.app.state.s.engine.wait_idle)
+        assert c.get("/api/trades").json()[0]["status"] == "CANCELLED"
+        assert c.post(f"/api/trades/{tid}/cancel").status_code == 409
+
+
+def test_place_requires_login(env):
+    _, _, _, client = env
+    with client() as c:
+        _ready(c)
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        c.post("/api/logout")
+        assert c.post(f"/api/events/{ev['id']}/place").status_code == 401
+        assert c.get("/api/trades").json() == []
+
+
+def test_sim_fill_validation(env):
+    _, _, _, client = env
+    with client() as c:
+        assert c.post("/api/sim/fill", json={"order_id": "nope", "quantity": 1}).status_code == 404

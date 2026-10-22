@@ -8,6 +8,7 @@ from kite_scalp.pricing import (
     Side,
     auto_quantity,
     capital_used,
+    ceil_to_tick,
     exit_prices,
     exposure,
     floor_to_lot,
@@ -58,6 +59,13 @@ def test_floor_to_tick_float_input_does_not_drift():
 def test_floor_to_tick_rejects_bad_price(bad):
     with pytest.raises(PricingError):
         floor_to_tick(bad)
+
+
+@pytest.mark.parametrize("price, expected", [
+    ("100.01", "100.05"), ("100.05", "100.05"), ("100.0001", "100.05"), ("124.06725", "124.10"),
+])
+def test_ceil_to_tick(price, expected):
+    assert ceil_to_tick(D(price)) == D(expected)
 
 
 def test_is_on_tick():
@@ -147,21 +155,26 @@ def test_exit_prices_short_round_number():
     p = exit_prices(Side.SHORT, D("100"))
     assert p.target == D("99.50")
     assert p.sl_trigger == D("100.30")
-    assert p.sl_limit == D("100.35")  # 100.30 x 1.0005 = 100.35015
+    assert p.sl_limit == D("100.40")  # 100.30 x 1.0005 = 100.35015, rounded up
 
 
 def test_exit_prices_long_needs_rounding():
     p = exit_prices(Side.LONG, D("123.45"))
-    assert p.target == D("124.05")  # 124.06725
-    assert p.sl_trigger == D("123.05")  # 123.07965
-    assert p.sl_limit == D("122.95")  # 123.05 x 0.9995 = 122.988475
+    assert p.target == D("124.10")  # 124.06725 rounded up (away from entry)
+    assert p.sl_trigger == D("123.05")  # 123.07965 rounded down
+    assert p.sl_limit == D("122.95")  # 123.05 x 0.9995 = 122.988475 rounded down
 
 
 def test_exit_prices_short_needs_rounding():
     p = exit_prices(Side.SHORT, D("123.45"))
-    assert p.target == D("122.80")  # 122.83275
-    assert p.sl_trigger == D("123.80")  # 123.82035
-    assert p.sl_limit == D("123.85")  # 123.80 x 1.0005 = 123.8619
+    assert p.target == D("122.80")  # 122.83275 rounded down
+    assert p.sl_trigger == D("123.85")  # 123.82035 rounded up
+    assert p.sl_limit == D("123.95")  # 123.85 x 1.0005 = 123.911925 rounded up
+
+
+def test_exit_prices_use_instrument_tick():
+    p = exit_prices(Side.LONG, D("1210.0"), tick=D("0.1"))  # AXISBANK ticks at 0.10
+    assert (p.target, p.sl_trigger, p.sl_limit) == (D("1216.1"), D("1206.3"), D("1205.6"))
 
 
 def test_exit_prices_custom_percentages():
@@ -176,8 +189,8 @@ def test_sl_limit_is_computed_from_rounded_trigger():
 
 @pytest.mark.parametrize("side", [Side.LONG, Side.SHORT])
 def test_exit_prices_ordering_and_ticks(side):
-    """For entries >= 100 every leg is on tick and strictly on the correct side."""
-    entry = D("100.00")
+    """At any price every leg is on tick and strictly on the correct side."""
+    entry = D("1.00")
     while entry < D("5000"):
         p = exit_prices(side, entry)
         for price in (p.target, p.sl_trigger, p.sl_limit):
@@ -186,17 +199,24 @@ def test_exit_prices_ordering_and_ticks(side):
             assert p.sl_limit < p.sl_trigger < entry < p.target, (entry, p)
         else:
             assert p.target < entry < p.sl_trigger < p.sl_limit, (entry, p)
-        # buffer never exceeds 0.05% of trigger plus one tick of rounding
-        assert abs(p.sl_limit - p.sl_trigger) <= p.sl_trigger * D("0.0005") + D("0.05")
+        # buffer is at least one tick and at most 0.05% of trigger plus one tick
+        gap = abs(p.sl_limit - p.sl_trigger)
+        assert D("0.05") <= gap <= p.sl_trigger * D("0.0005") + D("0.05"), (entry, p)
+        # no leg sits closer to entry than its percentage
+        assert abs(p.target - entry) >= entry * D("0.005"), (entry, p)
+        assert abs(p.sl_trigger - entry) >= entry * D("0.003"), (entry, p)
         entry += D("7.35")
 
 
-def test_short_sl_limit_can_collapse_onto_trigger_below_100():
-    """Known edge (open question): with floor rounding, a short's 0.05% buffer is
-    under one tick when the trigger is below 100, so limit == trigger."""
+def test_short_sl_limit_is_at_least_one_tick_beyond_trigger_below_100():
     p = exit_prices(Side.SHORT, D("50"))
     assert p.sl_trigger == D("50.15")
-    assert p.sl_limit == D("50.15")
+    assert p.sl_limit == D("50.20")  # 0.05% of 50.15 is under one tick
+
+
+def test_cheap_stock_target_never_equals_entry():
+    p = exit_prices(Side.LONG, D("5.00"))
+    assert p.target == D("5.05") and p.sl_trigger == D("4.95") and p.sl_limit == D("4.90")
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,28 @@
 
 Decisions not specified in the original brief.
 
+## Stage 4 — 2026-10-22
+
+You approved these before the build:
+- Rounding away from entry. Long target and short trigger round up; long trigger and short target round down. The SL limit is always at least one tick beyond the trigger. This fixes the earlier cases where a short's limit equalled its trigger, and where a cheap stock's target equalled its entry.
+- Target/SL are computed from the average fill price at the first fill. The Event Page preview uses the limit price.
+- Options are disabled in Phase 1.
+- Protective legs are resized by modifying quantity in place, replacing the brief's cancel/replace. This is the program's own resizing; rule 9 still stops you modifying placed orders.
+- Leg prices stay fixed after the first fill; only quantities change.
+- A partial exit on one leg shrinks the other leg to the open quantity.
+- Cancelling an entry's remainder keeps the legs on the filled part.
+
+Further decisions:
+- A leg that is rejected, or cancelled by anyone other than this program (e.g. in Kite web), is not re-placed. The trade is flagged UNPROTECTED.
+- OVER_CLOSED and MISMATCH flags stop all further automatic orders for that trade.
+- Order updates are idempotent: filled quantity never decreases, and COMPLETE/CANCELLED/REJECTED are final. An update that arrives before place_order returns is buffered and applied afterwards.
+- Orders are polled every 3 s as a backup to WebSocket updates.
+- Order tags are `ks<trade id><E|T|S>`, so this app's orders can be told apart in Kite.
+- A second Buy/Sell click on a row already being placed is refused, so no duplicate order goes out.
+- The margin check uses Kite `order_margins` (required) against `margins("equity").net` (available), rounded to paise. If either call fails, the order is blocked.
+- DRY_RUN simulator: a resting limit order fills at its price when touched. An order that can fill at once on arrival, or a stop-limit that has just triggered, fills at the current price. The simulated book is saved in SQLite, so it survives a restart.
+- The app refuses to start with `DRY_RUN=false` until live mode is approved. No live order code exists yet.
+
 ## Stage 3 — 2026-10-22
 
 - Indices: NIFTY 50 plus 17 NSE sectoral indices (Auto, Bank, Chemicals, Consumer Durables, Financial Services, Fin Services 25/50, Fin Services ex-Bank, FMCG, Healthcare, IT, Media, Metal, Oil & Gas, Pharma, Private Bank, PSU Bank, Realty). This follows your earlier "all sectoral" choice. The mid/small-cap sectoral variants are left out.

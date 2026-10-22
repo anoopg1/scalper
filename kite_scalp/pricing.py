@@ -7,7 +7,7 @@ only at the Kite API boundary.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_FLOOR, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from enum import Enum
 
 # Rule 3: fixed for every trade, never an input.
@@ -64,6 +64,14 @@ def floor_to_tick(price: object, tick: object = DEFAULT_TICK) -> Decimal:
     p = _positive(price, "price")
     t = _positive(tick, "tick")
     steps = (p / t).to_integral_value(rounding=ROUND_FLOOR)
+    return (steps * t).quantize(t)
+
+
+def ceil_to_tick(price: object, tick: object = DEFAULT_TICK) -> Decimal:
+    """Round a price up to the nearest multiple of tick."""
+    p = _positive(price, "price")
+    t = _positive(tick, "tick")
+    steps = (p / t).to_integral_value(rounding=ROUND_CEILING)
     return (steps * t).quantize(t)
 
 
@@ -143,8 +151,10 @@ def exit_prices(
     Short: target = entry x (1 - t%), trigger = entry x (1 + s%),
            SL limit = trigger x (1 + 0.05%)   (buy exit, limit above trigger)
 
-    Every price is floored to tick. The SL limit is computed from the already
-    rounded trigger, because that is the trigger actually sent to the exchange.
+    Rounding (approved 2026-10-22): every price rounds to tick AWAY from the
+    entry, so no leg sits closer to the entry than its percentage. The SL limit
+    is computed from the rounded trigger (the trigger actually sent) and is
+    always at least one tick beyond it.
     """
     side = Side(side)
     e = _positive(entry, "entry")
@@ -155,10 +165,17 @@ def exit_prices(
     if side is Side.SHORT and t_pct >= _HUNDRED:
         raise PricingError(f"target_pct must be < 100 for a short, got {t_pct}")
 
-    sign = 1 if side is Side.LONG else -1
-    target = floor_to_tick(e * (1 + sign * t_pct / _HUNDRED), tick)
-    trigger = floor_to_tick(e * (1 - sign * s_pct / _HUNDRED), tick)
-    sl_limit = floor_to_tick(trigger * (1 - sign * SL_LIMIT_BUFFER_PCT / _HUNDRED), tick)
+    t = _positive(tick, "tick")
+    if side is Side.LONG:
+        target = ceil_to_tick(e * (1 + t_pct / _HUNDRED), t)
+        trigger = floor_to_tick(e * (1 - s_pct / _HUNDRED), t)
+        sl_limit = min(floor_to_tick(trigger * (1 - SL_LIMIT_BUFFER_PCT / _HUNDRED), t), trigger - t)
+        if sl_limit <= 0:
+            raise PricingError(f"entry {e} is too low for a {s_pct}% stop-loss at tick {t}")
+    else:
+        target = floor_to_tick(e * (1 - t_pct / _HUNDRED), t)
+        trigger = ceil_to_tick(e * (1 + s_pct / _HUNDRED), t)
+        sl_limit = max(ceil_to_tick(trigger * (1 + SL_LIMIT_BUFFER_PCT / _HUNDRED), t), trigger + t)
     return ExitPrices(target=target, sl_trigger=trigger, sl_limit=sl_limit)
 
 

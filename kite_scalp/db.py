@@ -152,6 +152,25 @@ MIGRATIONS: list[str] = [
         last_error_at  TEXT
     );
     """,
+    # 3: exit prices frozen at first fill; DRY_RUN simulated order book
+    """
+    ALTER TABLE trades ADD COLUMN target_price TEXT;
+    ALTER TABLE trades ADD COLUMN sl_trigger TEXT;
+    ALTER TABLE trades ADD COLUMN sl_limit TEXT;
+    ALTER TABLE trades ADD COLUMN realized_pnl TEXT;
+
+    ALTER TABLE orders ADD COLUMN instrument_token INTEGER;
+    ALTER TABLE orders ADD COLUMN exchange TEXT;
+    ALTER TABLE orders ADD COLUMN tradingsymbol TEXT;
+    -- 1 when this program asked for the cancel; a cancel we did not ask for flags the trade
+    ALTER TABLE orders ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0;
+
+    -- Simulated broker state so DRY_RUN survives a restart. One JSON row per order.
+    CREATE TABLE sim_orders (
+        order_id  TEXT PRIMARY KEY,
+        data      TEXT NOT NULL
+    );
+    """,
 ]
 
 
