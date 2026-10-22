@@ -130,6 +130,13 @@ class FakeKite:
         o["status"] = "COMPLETE" if total == o["quantity"] else "OPEN"
         return dict(o)
 
+    def get_virtual_contract_note(self, params):
+        self._record("get_virtual_contract_note", params)
+        return [{"order_id": p["order_id"], "tradingsymbol": p["tradingsymbol"],
+                 "charges": {"total": 10.5, "brokerage": 5.0, "transaction_tax": 2.5,
+                             "exchange_turnover_charge": 1.0, "sebi_turnover_charge": 0.01,
+                             "stamp_duty": 0.99, "gst": {"total": 1.0}}} for p in params]
+
     def order_margins(self, params):
         self._record("order_margins", params)
         # roughly MIS 20%: price x quantity / 5

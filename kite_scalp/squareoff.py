@@ -126,6 +126,7 @@ class SquareOff:
         if self._lock.locked():
             raise SquareOffBusy("a square-off is already running")
         async with self._lock:
+            self._kind = kind
             label = "Kill switch" if kind == "KILL" else "Auto square-off"
             reason = (f"kill switch activated at {self.now():%H:%M:%S}" if kind == "KILL"
                       else f"auto square-off at {self.now():%H:%M}")
@@ -218,7 +219,7 @@ class SquareOff:
                     exit_ids.append(oid)
                     self.engine.record_exit(oid, trade_id, txn, abs(qty), {
                         "instrument_token": p.get("instrument_token"), "exchange": p["exchange"],
-                        "tradingsymbol": p["tradingsymbol"]})
+                        "tradingsymbol": p["tradingsymbol"]}, reason=self._kind)
                 except BrokerError as exc:
                     a["status"] = f"exit failed: {exc}"
                 self.engine.audit("SQ_EXIT", f"{a['detail']}: {a['status']}", trade_id, a["order_id"],

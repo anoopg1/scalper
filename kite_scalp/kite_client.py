@@ -108,6 +108,10 @@ class KiteGateway:
     async def positions(self) -> dict[str, Any]:
         return await self._call(self._general_limiter, self._kite.positions)
 
+    async def virtual_contract_note(self, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Charges for executed orders (Kite's calculator; places nothing)."""
+        return await self._call(self._general_limiter, self._kite.get_virtual_contract_note, orders)
+
     def client_for_orders(self) -> Any:
         """The underlying KiteConnect client, for broker.LiveBroker only."""
         return self._kite

@@ -33,3 +33,21 @@ def test_ip_error_has_a_diagnostic_hint():
 def test_words_containing_ip_do_not_match():
     # "ship", "tip", "equipment" must not be mistaken for the IP rejection
     assert classify(kex.InputException("Invalid tradingsymbol SHIPPING", 400)).kind is ErrorKind.INPUT
+
+
+REAL_IP_REJECTION = ("IP (2401:4900:8fdf:a224:3d0e:4fe9:456:7a30) is not allowed to place orders for this app. "
+                     "Update allowed IPs on the Kite developer console. Learn more - "
+                     "https://support.zerodha.com/category/trading-and-markets/general-kite/kite-api/articles/static-ip")
+
+
+def test_real_kite_static_ip_rejection_message():
+    for exc in (kex.PermissionException(REAL_IP_REJECTION, 403), kex.InputException(REAL_IP_REJECTION, 400),
+                kex.GeneralException(REAL_IP_REJECTION, 500)):
+        err = classify(exc)
+        assert err.kind is ErrorKind.IP_NOT_ALLOWED
+        assert "IPv6 (2401:4900:8fdf:a224:3d0e:4fe9:456:7a30)" in err.hint
+
+
+def test_ipv4_rejection_gets_the_general_hint():
+    err = classify(kex.PermissionException("IP (49.37.10.2) is not allowed to place orders for this app.", 403))
+    assert err.kind is ErrorKind.IP_NOT_ALLOWED and "static IP set in the Kite developer console" in err.hint

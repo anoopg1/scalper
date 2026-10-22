@@ -2,6 +2,25 @@
 
 Decisions not specified in the original brief.
 
+## Journal — 2026-10-22
+
+You approved these before the build:
+- Charges come from Kite's virtual contract note (`get_virtual_contract_note`), one read-only call per closed trade.
+- "Manual" exit = closed by orders this app didn't place (e.g. Kite web).
+- DRY_RUN trades are journaled, marked and filterable.
+
+Further decisions:
+- Events live in `journal_events`. SQLite triggers abort any UPDATE or DELETE there, and any change to a record's instrument, side, mode or creation time. Only `notes` and `tags` are editable.
+- Every summary field is computed from the events at read time by `journal.summarize()`; nothing in it is stored or edited.
+- Fills are recorded incrementally. The price of each part-fill is worked out from the change in Kite's cumulative average price.
+- P&L uses the final average entry price; gross P&L for a closed trade equals its net cash flow. Exit type is the type that closed the most quantity, and `exit_types` keeps the full breakdown.
+- BOTH_LEGS_FILLED is added when target and stop-loss both filled and the trade was over-closed.
+- Manual exits are linked only when the outside order is on the opposite side, placed after the trade's entry, and no larger than the open quantity. The trade's legs are then cancelled or shrunk, using the rules you approved for leg fills. No linking happens while a kill switch or square-off is running.
+- Win rate and averages count closed trades with a fill. Cancelled-before-fill trades are counted separately.
+- Trades from before the journal existed aren't backfilled.
+- Kite's real static-IP rejection text is now matched and tested. When the rejected address is IPv6, the hint says so and suggests registering it or disabling IPv6.
+- Numbers never appear in exponent form (`100`, not `1E+2`), in journal prices and tick sizes.
+
 ## Live broker — 2026-10-22 (approved: write it, keep it off)
 
 - `LiveBroker` (in `broker.py`) has the same interface as the simulator. It runs only when `DRY_RUN=false` is set in `.env`; the app never changes that.

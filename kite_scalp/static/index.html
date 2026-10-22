@@ -226,6 +226,25 @@
   .recon-items .sev-error { color: var(--down); } .recon-items .sev-warning { color: var(--warn); }
   nav a .alert-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--down); margin-left: 6px; }
 
+  /* journal */
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .filters .field { height: 32px; }
+  .filters select, .filters input[type=date] { font: inherit; height: 32px; border: 1px solid var(--line); border-radius: 6px;
+                                              background: var(--panel); color: var(--fg); padding: 0 8px; }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .card-stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card-stat span { display: block; font-size: 12px; color: var(--muted); }
+  .card-stat b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .chip-tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--sel); color: var(--accent); margin: 1px 2px; }
+  .timeline { max-height: 300px; overflow: auto; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .timeline div { display: grid; grid-template-columns: 80px 130px 1fr; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
+  #jr-dialog { width: min(760px, calc(100vw - 32px)); }
+  #jr-dialog textarea { width: 100%; min-height: 70px; font: inherit; border: 1px solid var(--line); border-radius: 6px;
+                        background: var(--panel); color: var(--fg); padding: 8px; resize: vertical; }
+  .kv2 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 14px; font-size: 13px; }
+  .kv2 span { display: block; color: var(--muted); font-size: 11px; }
+  @media (max-width: 760px) { .kv2 { grid-template-columns: 1fr 1fr; } }
+
   /* ---------------------------------------------------------- modal */
   dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--fg);
            box-shadow: var(--shadow); width: min(520px, calc(100vw - 32px)); }
@@ -306,6 +325,7 @@
     <a href="#watchlist" data-view="watchlist">Watchlist</a>
     <a href="#event" data-view="event">Event<span class="n" id="n-events" hidden></span></a>
     <a href="#positions" data-view="positions">Positions<span class="n" id="n-pos" hidden></span><span class="alert-dot" id="pos-alert" hidden title="Protection not confirmed"></span></a>
+    <a href="#journal" data-view="journal">Journal</a>
     <a href="#diagnostics" data-view="diagnostics">Diagnostics</a>
   </nav>
   <span class="spacer"></span>
@@ -381,6 +401,26 @@
     </div>
   </div>
 
+  <!-- ======================================================== Journal -->
+  <div class="view" id="v-journal">
+    <div class="page">
+      <div class="filters">
+        <input type="date" id="jf-from" title="From date"> <span class="muted">to</span> <input type="date" id="jf-to" title="To date">
+        <span class="field" style="width:150px"><input id="jf-inst" placeholder="Instrument"></span>
+        <select id="jf-side"><option value="">Any side</option><option value="LONG">Long</option><option value="SHORT">Short</option></select>
+        <select id="jf-exit"><option value="">Any exit</option></select>
+        <select id="jf-tag"><option value="">Any tag</option></select>
+        <select id="jf-mode"><option value="current">Current mode</option><option value="all">All modes</option><option value="dry">DRY RUN</option><option value="live">LIVE</option></select>
+        <span class="spacer"></span>
+        <button class="btn" onclick="fetchCharges()" title="Get charges from Kite for closed trades that lack them">Fetch charges</button>
+        <button class="btn" onclick="exportJournal()">Export CSV</button>
+      </div>
+      <div class="cards" id="jr-cards"></div>
+      <div class="box" id="jr-bytype-box"><div class="box-head"><h2>P&amp;L by exit type</h2></div><div class="table-wrap" id="jr-bytype"></div></div>
+      <div class="box"><div class="box-head"><h2>Trades</h2><span class="count" id="jr-count"></span></div><div class="table-wrap" id="jr-table"></div></div>
+    </div>
+  </div>
+
   <!-- ======================================================== Diagnostics -->
   <div class="view" id="v-diagnostics">
     <div class="diag">
@@ -417,6 +457,22 @@
   </div>
 </main>
 <div id="toasts"></div>
+
+<dialog id="jr-dialog">
+  <div class="dlg-head"><h2 id="jd-title"></h2><span class="muted" id="jd-sub"></span></div>
+  <div class="dlg-body">
+    <div class="kv2" id="jd-kv"></div>
+    <div id="jd-flags"></div>
+    <div class="f"><label>Order IDs</label><div class="muted" id="jd-orders" style="font-size:12px;word-break:break-all"></div></div>
+    <div class="f"><label>Timeline (recorded events, not editable)</label><div class="timeline" id="jd-events"></div></div>
+    <div class="f"><label>Notes</label><textarea id="jd-notes" maxlength="10000"></textarea></div>
+    <div class="f"><label>Tags (comma separated)</label><span class="field"><input id="jd-tags" placeholder="e.g. breakout, morning"></span></div>
+  </div>
+  <div class="dlg-foot">
+    <button class="btn" onclick="document.getElementById('jr-dialog').close()">Close</button>
+    <button class="btn primary" onclick="saveJournalNotes()">Save notes &amp; tags</button>
+  </div>
+</dialog>
 
 <dialog id="kill-dialog">
   <div class="dlg-head"><h2>Kill switch</h2></div>
@@ -531,6 +587,7 @@ const fail = e => toast(e.message || String(e), true);
 
 function route() {
   const view = (location.hash || "#watchlist").slice(1);
+  if (view === "journal" && typeof loadJournal === "function") loadJournal();
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.view === view);
   for (const v of document.querySelectorAll(".view")) v.classList.toggle("active", v.id === "v-" + view);
 }
@@ -1000,6 +1057,7 @@ async function reloadTrading() {
   reloadTrading.t = setTimeout(async () => {
     try { [events, trades] = await Promise.all([api("/api/events"), api("/api/trades")]); } catch (e) { return; }
     renderEvents(); renderPositions(); loadActivity(); loadRun();
+    if (location.hash === "#journal") loadJournal();
   }, 60);
 }
 
@@ -1270,6 +1328,116 @@ function renderProtection(p) {
   $("prot-banner").hidden = !bad;
   $("pos-alert").hidden = !bad;
   $("prot-list").replaceChildren(...(p.issues || []).map(i => el("li", {}, i.message)));
+}
+
+// ------------------------------------------------------------ journal
+
+const JF = ["jf-from", "jf-to", "jf-inst", "jf-side", "jf-exit", "jf-tag", "jf-mode"];
+let jrOpen = null;
+
+function journalQuery() {
+  const v = id => $(id).value.trim();
+  const mode = v("jf-mode") === "current" ? (statusMode === "LIVE" ? "live" : "dry") : v("jf-mode");
+  const q = new URLSearchParams({ mode });
+  for (const [k, id] of [["date_from", "jf-from"], ["date_to", "jf-to"], ["instrument", "jf-inst"], ["side", "jf-side"],
+                         ["exit_type", "jf-exit"], ["tag", "jf-tag"]]) if (v(id)) q.set(k, v(id));
+  store.set("journalFilters", Object.fromEntries(JF.map(id => [id, $(id).value])));
+  return q.toString();
+}
+
+(function initJournalFilters() {
+  const saved = store.get("journalFilters", null);
+  if (saved) {
+    for (const id of JF) {
+      if (saved[id] != null && id !== "jf-exit" && id !== "jf-tag") $(id).value = saved[id];  // selects fill after load
+    }
+  } else {
+    const d = new Date();  // default: this month
+    $("jf-from").value = new Date(d.getFullYear(), d.getMonth(), 1).toLocaleDateString("en-CA");
+  }
+  for (const id of JF) $(id).addEventListener(id === "jf-inst" ? "input" : "change", () => { clearTimeout(loadJournal.t); loadJournal.t = setTimeout(loadJournal, 200); });
+})();
+
+function fillSelect(id, values, label) {
+  const cur = $(id).value || (store.get("journalFilters", {}) || {})[id] || "";
+  $(id).replaceChildren(el("option", { value: "" }, label), ...values.map(v => el("option", { value: v }, v)));
+  $(id).value = values.includes(cur) ? cur : "";
+}
+
+const dur = s => s == null ? "—" : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+const num = v => v == null ? "—" : fmt(Number(v));
+const pnl = v => v == null ? el("span", { class: "muted" }, "—") : el("span", { class: dir(Number(v)) }, signed(Number(v)));
+
+async function loadJournal() {
+  let j;
+  try { j = await api("/api/journal?" + journalQuery()); } catch (e) { return; }
+  fillSelect("jf-exit", j.exit_types, "Any exit"); fillSelect("jf-tag", j.tags, "Any tag");
+  const st = j.stats;
+  const card = (k, v, cls = "") => el("div", { class: "card-stat" }, el("span", {}, k), el("b", { class: cls }, v));
+  $("jr-cards").replaceChildren(
+    card("Trades", `${st.trades}`), card("Closed", `${st.closed}`),
+    card("Win rate", st.win_rate == null ? "—" : `${st.win_rate}%`),
+    card("Avg win", st.avg_win == null ? "—" : signed(Number(st.avg_win)), "up"),
+    card("Avg loss", st.avg_loss == null ? "—" : signed(Number(st.avg_loss)), "down"),
+    card("Total net P&L", signed(Number(st.total_net_pnl)), dir(Number(st.total_net_pnl))),
+    card("Charges", fmt(Number(st.total_charges))));
+  const types = Object.entries(st.by_exit_type);
+  $("jr-bytype-box").hidden = !types.length;
+  $("jr-bytype").replaceChildren(el("table", { class: "q" },
+    el("thead", {}, el("tr", {}, el("th", { class: "nosort" }, "Exit type"), el("th", { class: "nosort num" }, "Trades"), el("th", { class: "nosort num" }, "Net P&L"))),
+    el("tbody", {}, types.map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", { class: "num" }, String(v.count)), el("td", { class: "num" }, pnl(v.net_pnl)))))));
+  $("jr-count").textContent = j.trades.length || "";
+  const heads = ["Opened", "Instrument", "Side", "Exit", "Qty", "Entry", "Exit price", "Gross", "Charges", "Net", "%", "Time in trade", ""];
+  $("jr-table").replaceChildren(j.trades.length ? el("table", { class: "q" },
+    el("thead", {}, el("tr", {}, ...heads.map((h, i) => el("th", { class: "nosort" + (i >= 4 && i <= 11 ? " num" : "") }, h)))),
+    el("tbody", {}, j.trades.map(t => el("tr", { class: "clickable", onclick: () => openJournal(t.trade_id) },
+      el("td", { class: "muted" }, new Date(t.opened_at || t.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
+      el("td", {}, el("div", { class: "sym" }, t.tradingsymbol, el("span", { class: "ex" }, t.exchange), t.dry_run ? el("span", { class: "ex" }, "DRY") : null),
+        t.tags.length ? el("div", {}, t.tags.map(g => el("span", { class: "chip-tag" }, g))) : null),
+      el("td", {}, el("span", { class: "badge " + t.side.toLowerCase() }, t.side.toLowerCase())),
+      el("td", {}, t.exit_type || el("span", { class: "badge open" }, t.status.toLowerCase())),
+      el("td", { class: "num" }, `${t.filled_quantity}/${t.quantity ?? "—"}`),
+      el("td", { class: "num" }, num(t.entry_price)), el("td", { class: "num" }, num(t.exit_price)),
+      el("td", { class: "num" }, pnl(t.gross_pnl)), el("td", { class: "num muted" }, t.charges == null ? "—" : fmt(Number(t.charges))),
+      el("td", { class: "num" }, pnl(t.net_pnl)), el("td", { class: "num" }, t.pnl_pct == null ? "—" : el("span", { class: dir(Number(t.pnl_pct)) }, signed(Number(t.pnl_pct), "%"))),
+      el("td", { class: "num muted" }, dur(t.time_in_trade_s)),
+      el("td", {}, t.flags.length ? el("span", { class: "note-err", title: t.flags.join(", ") }, "⚑ " + t.flags.length) : null)))))
+    : el("div", { class: "empty" }, "No journal entries match these filters."));
+}
+
+async function openJournal(id) {
+  let d;
+  try { d = await api(`/api/journal/${id}`); } catch (e) { fail(e); return; }
+  jrOpen = id;
+  $("jd-title").textContent = `#${d.trade_id} ${d.tradingsymbol}`;
+  $("jd-sub").textContent = `${d.exchange} · ${d.side.toLowerCase()} · ${d.exit_type || d.status.toLowerCase()}${d.dry_run ? " · DRY RUN" : ""}`;
+  const kv = (k, v) => el("div", {}, el("span", {}, k), v);
+  $("jd-kv").replaceChildren(kv("Entry", num(d.entry_price)), kv("Exit", num(d.exit_price)), kv("Filled", `${d.filled_quantity} / ${d.quantity ?? "—"}`),
+    kv("Time in trade", dur(d.time_in_trade_s)), kv("Gross P&L", pnl(d.gross_pnl)), kv("Charges", d.charges == null ? "—" : fmt(Number(d.charges))),
+    kv("Net P&L", pnl(d.net_pnl)), kv("% of capital", d.pnl_pct == null ? "—" : `${d.pnl_pct}%`));
+  $("jd-flags").replaceChildren(...d.flags.map(f => el("span", { class: "badge bad", style: "margin-right:6px" }, f.replace(/_/g, " ").toLowerCase())));
+  $("jd-orders").textContent = d.order_ids.join("  ·  ") || "—";
+  $("jd-events").replaceChildren(...d.events.map(e => el("div", {},
+    el("span", { class: "muted" }, new Date(e.ts).toLocaleTimeString("en-IN")),
+    el("strong", {}, e.kind.replace(/_/g, " ").toLowerCase()),
+    el("span", {}, Object.entries(e.data).filter(([, v]) => v !== null && v !== "" && typeof v !== "object").map(([k, v]) => `${k} ${v}`).join(" · ")))));
+  $("jd-notes").value = d.notes; $("jd-tags").value = d.tags.join(", ");
+  $("jr-dialog").showModal();
+}
+
+async function saveJournalNotes() {
+  const tags = $("jd-tags").value.split(",").map(t => t.trim()).filter(Boolean);
+  try { await send("PATCH", `/api/journal/${jrOpen}`, { notes: $("jd-notes").value, tags }); toast("Saved"); $("jr-dialog").close(); }
+  catch (e) { fail(e); }
+  loadJournal();
+}
+
+function exportJournal() { location.href = "/api/journal.csv?" + journalQuery(); }
+
+async function fetchCharges() {
+  try { const r = await send("POST", "/api/journal/charges"); const n = Object.keys(r.updated).length; toast(n ? `Charges added for ${n} trade(s)` : "No trades waiting for charges (or not logged in)"); }
+  catch (e) { fail(e); }
+  loadJournal();
 }
 
 // ------------------------------------------------------------ diagnostics

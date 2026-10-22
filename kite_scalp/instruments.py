@@ -73,7 +73,7 @@ def _row(raw: dict[str, Any], fetched_on: date) -> tuple[object, ...]:
         raw.get("instrument_type") or None,
         expiry.isoformat() if hasattr(expiry, "isoformat") else (expiry or None),
         str(strike) if strike is not None else None,
-        str(tick.normalize()),
+        format(tick.normalize(), "f"),  # never exponent form (10 -> "10", not "1E+1")
         max(int(raw.get("lot_size") or 1), 1),
         fetched_on.isoformat(),
     )

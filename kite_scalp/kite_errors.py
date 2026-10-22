@@ -31,9 +31,16 @@ HINTS = {
     ErrorKind.NETWORK: "Cannot reach Kite. Check the network connection.",
 }
 
-# Best-effort match for Kite's static-IP rejection. The exact wording has not been
-# seen yet; confirm against a real rejection message and tighten this.
-_IP_PATTERN = re.compile(r"\bip\b|ip address|static ip|whitelist", re.IGNORECASE)
+# Kite's static-IP rejection, as seen on 2026-10-22:
+#   "IP (2401:4900:...) is not allowed to place orders for this app. Update allowed IPs on
+#    the Kite developer console. Learn more - https://support.zerodha.com/...static-ip"
+_IP_PATTERN = re.compile(r"\bip\b|ip address|static ip|whitelist|allowed ips", re.IGNORECASE)
+_REJECTED_IP = re.compile(r"\bIP \(([0-9A-Fa-f:.]+)\)")
+IPV6_HINT = (
+    "The request went out over IPv6 ({ip}). Your registered static IP is most likely IPv4: "
+    "either register this IPv6 address in the Kite developer console, or turn off IPv6 on this "
+    "PC/router so orders leave from the registered IPv4 address."
+)
 
 
 class KiteCallError(Exception):
@@ -45,6 +52,10 @@ class KiteCallError(Exception):
 
     @property
     def hint(self) -> str | None:
+        if self.kind is ErrorKind.IP_NOT_ALLOWED:
+            m = _REJECTED_IP.search(self.message)
+            if m and ":" in m.group(1):
+                return IPV6_HINT.format(ip=m.group(1))
         return HINTS.get(self.kind)
 
     def to_dict(self) -> dict[str, object]:

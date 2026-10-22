@@ -153,6 +153,14 @@ What changes in live mode:
 
 Switch back to `DRY_RUN=true` at any time; live trades stay recorded in the database.
 
+## Trade journal
+
+- **What's recorded:** each Buy/Sell creates a journal record. Every state change is appended as an event with a timestamp: placed, each fill (incremental qty and price), legs placed/resized/filled/cancelled, exits, flags, protection not confirmed, status changes, charges. The database refuses any edit or delete of recorded events; only **notes** and **tags** can be changed.
+- **Derived summary:** exit type (target, stop-loss, manual, auto square-off, kill switch, cancelled before fill), entry and exit prices, gross P&L, charges, net P&L, P&L % of capital used, time in trade, all order IDs, and flags such as BOTH_LEGS_FILLED and PROTECTION_NOT_CONFIRMED.
+- **Charges:** come from Kite's contract-note calculator, fetched about a minute after a trade closes (or via **Fetch charges**). If Kite can't be reached, net P&L equals gross until the charges arrive.
+- **Manual exits:** a filled MIS order this app didn't place (e.g. a sell in Kite web) that closes an open trade is linked to it as a manual exit, with its real order ID and price. The trade's legs are then cancelled or shrunk as usual.
+- **Journal tab:** filter by date range, instrument, side, exit type, tag and mode (DRY RUN / LIVE). It shows trade count, win rate, average win/loss, total net P&L and P&L by exit type. **Export CSV** downloads the filtered rows. Click a trade to see its timeline and edit notes and tags.
+
 ## Test
 
 ```sh
@@ -196,7 +204,8 @@ kite_scalp/
   engine.py         trade state machine and protection logic
   broker.py         order placement (DRY_RUN simulator; MIS only; 9 req/s throttle)
   squareoff.py      kill switch and auto square-off
-  reconcile.py      startup reconciliation and the protection check
+  reconcile.py      startup reconciliation, protection check, manual-exit linking
+  journal.py        trade journal: append-only events, derived summaries, stats, CSV
 config/
   indices.toml      indices and their constituent CSV sources
   app.py            FastAPI app

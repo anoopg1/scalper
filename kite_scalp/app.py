@@ -21,13 +21,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from kiteconnect import KiteConnect
 from pydantic import BaseModel
 
 from . import __version__
 from . import constituents as cons
 from . import instruments as inst
+from . import journal as jr
 from . import events as evs
 from . import watchlists as wl
 from .broker import BrokerError, DryRunBroker, LiveBroker
@@ -48,6 +49,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 PROBE_INTERVAL_S = 30
 ORDER_POLL_INTERVAL_S = 3
 SQUAREOFF_CHECK_S = 5
+CHARGES_INTERVAL_S = 60
 MAX_LTP_KEYS = 1000
 MAX_QUOTE_KEYS = 500
 
@@ -72,6 +74,11 @@ class WatchlistBody(BaseModel):
 class ItemBody(BaseModel):
     exchange: str
     tradingsymbol: str
+
+
+class AnnotateBody(BaseModel):
+    notes: str | None = None
+    tags: list[str] | None = None
 
 
 class SimFillBody(BaseModel):
@@ -110,6 +117,7 @@ class AppState:
         self.squareoff = SquareOff(self.db, self.broker, self.engine, now, settings.auto_squareoff_time,
                                    notify=self.notify_trades)
         self.reconciler = Reconciler(self.db, self.broker, self.engine, now, notify=self.notify_trades)
+        self.journal = self.engine.journal
         self._placing: set[int] = set()
         self._notify_pending = False
         self.ticker = TickerService(self._on_ticks, now,
@@ -159,6 +167,26 @@ class AppState:
             self._notify_pending = False
 
     # ------------------------------------------------------------ orders
+
+    async def fetch_charges(self) -> dict[int, str]:
+        """Kite contract-note charges for closed trades that don't have them yet."""
+        done: dict[int, str] = {}
+        if self.login_needed:
+            return done
+        for tid in self.journal.charges_pending():
+            params = self.journal.contract_note_params(tid)
+            if not params:
+                continue
+            try:
+                note = await self.gateway.virtual_contract_note(params)
+            except KiteCallError as err:
+                log.warning("charges for trade %s not fetched: %s", tid, err.message)
+                break  # try again on the next run
+            self.journal.record_charges(tid, note)
+            done[tid] = self.journal.summary(tid)["charges"]
+        if done:
+            self.notify_trades()
+        return done
 
     def entry_block(self) -> str | None:
         """Why new entries are refused right now (startup check, kill switch, square-off time)."""
@@ -398,6 +426,12 @@ def create_app(
                 log.exception("auto square-off check failed")
             await asyncio.sleep(SQUAREOFF_CHECK_S)
 
+    async def charges_loop(state: AppState) -> None:
+        while True:
+            await asyncio.sleep(CHARGES_INTERVAL_S)
+            with contextlib.suppress(Exception):
+                await state.fetch_charges()
+
     async def probe_loop(state: AppState) -> None:
         await state.refresh_constituents()
         while True:
@@ -420,7 +454,8 @@ def create_app(
         await state.reconciler.run()  # rebuild state from the broker before any new action
         tasks = [asyncio.create_task(probe_loop(state)), asyncio.create_task(state.prices.run()),
                  asyncio.create_task(order_poll_loop(state)),
-                 asyncio.create_task(squareoff_loop(state))] if background_tasks else []
+                 asyncio.create_task(squareoff_loop(state)),
+                 asyncio.create_task(charges_loop(state))] if background_tasks else []
         try:
             yield
         finally:
@@ -447,6 +482,10 @@ def create_app(
 
     @app.exception_handler(evs.EventError)
     async def event_error(request: Request, exc: evs.EventError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(jr.JournalError)
+    async def journal_error(request: Request, exc: jr.JournalError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
     @app.exception_handler(EngineError)
@@ -702,6 +741,51 @@ def create_app(
     @app.get("/api/protection")
     async def protection(request: Request) -> dict[str, Any]:
         return await st(request).reconciler.check_protection()
+
+    # ------------------------------------------------------------ Journal
+
+    def journal_filters(date_from: str | None, date_to: str | None, instrument: str | None, side: str | None,
+                        exit_type: str | None, tag: str | None, mode: str) -> dict[str, Any]:
+        if mode not in ("all", "dry", "live"):
+            raise HTTPException(400, "mode must be all, dry or live")
+        return {"date_from": date_from or None, "date_to": date_to or None, "instrument": instrument or None,
+                "side": side or None, "exit_type": exit_type or None, "tag": tag or None,
+                "dry_run": None if mode == "all" else mode == "dry"}
+
+    @app.get("/api/journal")
+    async def journal_list(request: Request, date_from: str | None = None, date_to: str | None = None,
+                           instrument: str | None = None, side: str | None = None, exit_type: str | None = None,
+                           tag: str | None = None, mode: str = "all") -> dict[str, Any]:
+        state = st(request)
+        rows = state.journal.query(**journal_filters(date_from, date_to, instrument, side, exit_type, tag, mode))
+        return {"trades": rows, "stats": jr.stats(rows), "tags": state.journal.all_tags(),
+                "exit_types": list(jr.EXIT_TYPES) + ["cancelled before fill", "rejected"]}
+
+    @app.get("/api/journal.csv")
+    async def journal_csv(request: Request, date_from: str | None = None, date_to: str | None = None,
+                          instrument: str | None = None, side: str | None = None, exit_type: str | None = None,
+                          tag: str | None = None, mode: str = "all") -> Response:
+        state = st(request)
+        rows = state.journal.query(**journal_filters(date_from, date_to, instrument, side, exit_type, tag, mode))
+        name = f"kite-scalp-journal-{state.now():%Y%m%d-%H%M}.csv"
+        return Response(jr.to_csv(rows), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/journal/{trade_id}")
+    async def journal_detail(request: Request, trade_id: int) -> dict[str, Any]:
+        state = st(request)
+        return {**state.journal.summary(trade_id), "events": state.journal.events(trade_id)}
+
+    @app.patch("/api/journal/{trade_id}")
+    async def journal_annotate(request: Request, trade_id: int, body: AnnotateBody) -> dict[str, Any]:
+        state = st(request)
+        state.journal.annotate(trade_id, body.notes, body.tags)
+        return state.journal.summary(trade_id)
+
+    @app.post("/api/journal/charges")
+    async def journal_charges(request: Request) -> dict[str, Any]:
+        """Fetch Kite charges now for closed trades that lack them."""
+        return {"updated": await st(request).fetch_charges()}
 
     @app.get("/api/audit")
     async def audit(request: Request, limit: int = 100) -> list[dict[str, Any]]:

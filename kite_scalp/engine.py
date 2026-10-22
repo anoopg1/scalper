@@ -38,6 +38,7 @@ from decimal import Decimal
 from typing import Any
 
 from .broker import BrokerError, is_terminal
+from .journal import Journal, plain
 from .pricing import Side, exit_prices
 
 log = logging.getLogger(__name__)
@@ -75,8 +76,9 @@ def _dec(v: Any) -> Decimal:
 
 class TradeEngine:
     def __init__(self, conn: sqlite3.Connection, broker: Any, now: Callable[[], datetime],
-                 notify: Callable[[], None] = lambda: None) -> None:
+                 notify: Callable[[], None] = lambda: None, journal: Journal | None = None) -> None:
         self.conn = conn
+        self.journal = journal or Journal(conn, now)
         self.broker = broker
         self.now = now
         self.notify = notify
@@ -102,6 +104,7 @@ class TradeEngine:
              str(ev["tick_size"]), ev["lot_size"], int(self.broker.dry_run), now, now),
         )
         trade_id = int(cur.lastrowid)
+        self.journal.open_record(trade_id, ev["exchange"], ev["tradingsymbol"], ev["side"], self.broker.dry_run)
         async with self._locks[trade_id]:
             side = Side(ev["side"])
             try:
@@ -114,11 +117,16 @@ class TradeEngine:
                 )
             except BrokerError as exc:
                 self._set_trade(trade_id, status="REJECTED")
+                self.journal.record(trade_id, "ENTRY_REJECTED", order_id=None, message=str(exc))
+                self.journal.record(trade_id, "STATUS", status="REJECTED")
                 self.audit("ENTRY_FAILED", f"Entry not placed: {exc}", trade_id)
                 self.notify()
                 raise EngineError(f"Entry not placed: {exc}", 502) from exc
             self._insert_order(order_id, trade_id, ENTRY, "BUY" if side is Side.LONG else "SELL",
                                "LIMIT", ev["quantity"], Decimal(str(ev["limit_price"])), None, ev)
+            self.journal.record(trade_id, "PLACED", order_id=order_id, side=side.value, quantity=ev["quantity"],
+                                limit_price=str(ev["limit_price"]), target_pct=str(ev["target_pct"]),
+                                sl_pct=str(ev["sl_pct"]))
             self.audit("ENTRY_PLACED", f"{side.value} {ev['quantity']} {ev['tradingsymbol']} limit "
                        f"{ev['limit_price']}", trade_id, order_id)
         self._replay_unmatched(order_id)
@@ -296,6 +304,8 @@ class TradeEngine:
             return
         self._insert_order(order_id, trade_id, role, exit_side, kwargs["order_type"], quantity,
                            kwargs["price"], kwargs.get("trigger_price"), t)
+        self.journal.record(trade_id, "LEG_PLACED", order_id=order_id, role=role, quantity=quantity,
+                            price=str(kwargs["price"]), trigger=str(kwargs.get("trigger_price") or "") or None)
         what = (f"limit {kwargs['price']}" if role == TARGET
                 else f"trigger {kwargs['trigger_price']} limit {kwargs['price']}")
         self.audit("LEG_PLACED", f"{role} {exit_side} {quantity} {what}", trade_id, order_id)
@@ -310,6 +320,7 @@ class TradeEngine:
             return
         self.conn.execute("UPDATE orders SET quantity = ?, updated_at = ? WHERE order_id = ?",
                           (quantity, self.now().isoformat(), leg["order_id"]))
+        self.journal.record(trade_id, "LEG_RESIZED", order_id=leg["order_id"], role=leg["role"], quantity=quantity)
         self.audit("LEG_RESIZED", f"{leg['role']} quantity {leg['quantity']} -> {quantity}",
                    trade_id, leg["order_id"])
 
@@ -348,7 +359,39 @@ class TradeEngine:
         if new_status != row["status"] or new_filled != row["filled_quantity"]:
             log.info("order %s %s %s -> %s filled %d/%d", order_id, row["role"], row["status"],
                      new_status, new_filled, new_qty)
+            self._journal_order(row, new_status, new_filled, new_qty, new_avg, data)
         return True, new_filled > row["filled_quantity"]
+
+    def _journal_order(self, row: sqlite3.Row, status: str, filled: int, quantity: int, avg: Any,
+                       data: dict[str, Any]) -> None:
+        """Append journal events for one order transition (fills are recorded incrementally)."""
+        tid, role, oid = row["trade_id"], row["role"], row["order_id"]
+        delta = filled - row["filled_quantity"]
+        if delta > 0:
+            old_val = _dec(row["average_price"]) * row["filled_quantity"]
+            price = (_dec(avg) * filled - old_val) / delta if _dec(avg) else _dec(row["price"])
+            price = plain(price.quantize(Decimal("0.0001")))
+            extra = {"exchange_ts": str(data["exchange_update_timestamp"])} \
+                if data.get("exchange_update_timestamp") else {}
+            if role == ENTRY:
+                self.journal.record(tid, "ENTRY_FILL", order_id=oid, qty=delta, price=price,
+                                    filled=filled, of=quantity, **extra)
+            elif role in LEG_ROLES:
+                self.journal.record(tid, "LEG_FILL", order_id=oid, role=role, txn=row["transaction_type"],
+                                    qty=delta, price=price, **extra)
+            else:
+                self.journal.record(tid, "EXIT_FILL", order_id=oid, txn=row["transaction_type"],
+                                    qty=delta, price=price, **extra)
+        if status != row["status"]:
+            msg = data.get("status_message") or row["status_message"]
+            if role == ENTRY and status == "CANCELLED":
+                self.journal.record(tid, "ENTRY_CANCELLED", order_id=oid, unfilled=quantity - filled)
+            elif role == ENTRY and status == "REJECTED":
+                self.journal.record(tid, "ENTRY_REJECTED", order_id=oid, message=msg)
+            elif role in LEG_ROLES and status == "CANCELLED":
+                self.journal.record(tid, "LEG_CANCELLED", order_id=oid, role=role, by_app=bool(row["cancel_requested"]))
+            elif role in LEG_ROLES and status == "REJECTED":
+                self.journal.record(tid, "LEG_REJECTED", order_id=oid, role=role, message=msg)
 
     def _quantities(self, trade_id: int) -> Quantities:
         t = self._trade(trade_id)
@@ -381,10 +424,34 @@ class TradeEngine:
         return out
 
     def record_exit(self, order_id: str, trade_id: int | None, txn: str, quantity: int,
-                    instrument: dict[str, Any]) -> None:
-        """Track a square-off market exit so its fills update the trade."""
+                    instrument: dict[str, Any], reason: str) -> None:
+        """Track a square-off market exit (reason KILL or AUTO) so its fills update the trade."""
         self._insert_order(order_id, trade_id, EXIT, txn, "MARKET", quantity, None, None, instrument)
+        self.journal.record(trade_id, "EXIT_PLACED", order_id=order_id, reason=reason, txn=txn, quantity=quantity)
         self._replay_unmatched(order_id)
+
+    async def link_external_exit(self, trade_id: int, order: dict[str, Any]) -> None:
+        """Attach an order placed outside this app (e.g. a sell in Kite web) that closed part
+        or all of a trade. Its real fill is applied, then the legs are resized or cancelled
+        exactly as after a leg fill (approved rules)."""
+        async with self._locks[trade_id]:
+            if self._order(order["order_id"]) is not None:
+                return
+            t = self._trade(trade_id)
+            self._insert_order(order["order_id"], trade_id, EXIT, order["transaction_type"],
+                               order.get("order_type") or "MARKET", int(order["quantity"]), None, None,
+                               {"instrument_token": t["instrument_token"], "exchange": t["exchange"],
+                                "tradingsymbol": t["tradingsymbol"]})
+            self.journal.record(trade_id, "EXIT_PLACED", order_id=order["order_id"], reason="MANUAL",
+                                txn=order["transaction_type"], quantity=int(order["quantity"]), external=True)
+            self.audit("MANUAL_EXIT", f"{order['transaction_type']} {order['filled_quantity']} "
+                       f"{t['tradingsymbol']} placed outside this app closed (part of) the trade",
+                       trade_id, order["order_id"], level=logging.WARNING)
+            self._apply(order["order_id"], order)
+            if not self.halted and t["flag"] not in BLOCKING_FLAGS:
+                await self._sync_protection(trade_id)
+            self._refresh_trade(trade_id)
+        self.notify()
 
     def mark_cancel_requested(self, order_id: str) -> None:
         self.conn.execute("UPDATE orders SET cancel_requested = 1 WHERE order_id = ?", (order_id,))
@@ -429,12 +496,15 @@ class TradeEngine:
         if status in ("CLOSED", "CANCELLED", "REJECTED") and not t["closed_at"]:
             fields["closed_at"] = now
         self._set_trade(trade_id, **fields)
+        if status != t["status"]:
+            self.journal.record(trade_id, "STATUS", status=status)
 
     def _flag(self, trade_id: int, flag: str, message: str) -> None:
         t = self._trade(trade_id)
         if t["flag"] in BLOCKING_FLAGS and flag not in BLOCKING_FLAGS:
             flag = t["flag"]  # never downgrade a blocking flag
         self._set_trade(trade_id, flag=flag)
+        self.journal.record(trade_id, "FLAG", flag=flag, message=message)
         self.audit(flag, message, trade_id, level=logging.ERROR)
 
     # ================================================================ db helpers

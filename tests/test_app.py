@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from decimal import Decimal as D
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -544,3 +545,44 @@ def test_live_mode_end_to_end_with_fake_kite(live_env):
         assert c.post("/api/sim/fill", json={"order_id": "KITE0001", "quantity": 1}).status_code == 403
         t = c.get("/api/trades").json()[0]
         assert t["status"] == "OPEN" and t["dry_run"] is False
+
+
+# ---------------------------------------------------------------- Journal
+
+
+def test_journal_api_charges_and_csv(env):
+    _, _, fakes, client = env
+    with client() as c:
+        _ready(c)
+        ev = c.post("/api/events", json=NEW_EVENT).json()
+        tid = c.post(f"/api/events/{ev['id']}/place").json()["trade_id"]
+        state = c.app.state.s
+        c.portal.call(state.engine.wait_idle)
+        t = c.get("/api/trades").json()[0]
+        c.post("/api/sim/fill", json={"order_id": t["entry"]["order_id"], "quantity": 41})
+        c.portal.call(state.engine.wait_idle)
+        t = c.get("/api/trades").json()[0]
+        c.post("/api/sim/fill", json={"order_id": t["target"]["order_id"], "quantity": 41})
+        c.portal.call(state.engine.wait_idle)
+
+        assert c.post("/api/journal/charges").json()["updated"] == {str(tid): "21.00"}   # 2 orders x 10.50
+        (note_call,) = [a[0] for n, a in fakes[0].calls if n == "get_virtual_contract_note"]
+        assert [(p["transaction_type"], p["quantity"], p["product"]) for p in note_call] == \
+            [("BUY", 41, "MIS"), ("SELL", 41, "MIS")]
+        j = c.get("/api/journal?mode=dry").json()
+        (s,) = j["trades"]
+        assert s["exit_type"] == "target" and s["charges"] == "21.00"
+        assert D(s["net_pnl"]) == D(s["gross_pnl"]) - 21
+        assert j["stats"]["closed"] == 1 and j["stats"]["wins"] == 1
+        assert c.get("/api/journal?mode=live").json()["trades"] == []
+        assert c.post("/api/journal/charges").json()["updated"] == {}                     # only once
+
+        d = c.get(f"/api/journal/{tid}").json()
+        assert d["events"][0]["kind"] == "PLACED" and any(e["kind"] == "CHARGES" for e in d["events"])
+        assert c.patch(f"/api/journal/{tid}", json={"notes": "clean", "tags": ["orb"]}).json()["tags"] == ["orb"]
+        assert c.get("/api/journal?tag=orb").json()["trades"][0]["notes"] == "clean"
+
+        r = c.get("/api/journal.csv?mode=dry")
+        assert r.headers["content-type"].startswith("text/csv") and "attachment" in r.headers["content-disposition"]
+        assert r.text.splitlines()[1].startswith(f"{tid},DRY_RUN,")
+        assert c.get("/api/journal/999").status_code == 404

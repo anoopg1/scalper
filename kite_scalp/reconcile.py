@@ -10,6 +10,11 @@ Reconciliation (startup, after login, or on demand):
 New entries stay blocked until the reconciliation has run and any findings
 have been acknowledged by the user.
 
+Manual exits (approved 2026-10-22): a filled MIS order this app did not place,
+on the opposite side of an open trade and after its entry, is linked to that
+trade as a manual exit (real order id and fill price), provided it is no
+larger than the open quantity. The trade's legs then follow the usual rules.
+
 Protection check (every few seconds): every open MIS position must be covered
 by this app's live target and stop-loss for exactly the open quantity. Anything
 else, held for longer than a short grace period, is reported for the red banner.
@@ -23,6 +28,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .broker import is_terminal
 from .engine import LEG_ROLES, STOPLOSS, TARGET, TradeEngine
@@ -31,6 +37,15 @@ log = logging.getLogger(__name__)
 
 # A trade's legs are placed or resized a moment after its fill; don't alarm inside this window.
 GRACE_S = 3.0
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _when(v: Any) -> datetime | None:
+    """Kite timestamps arrive as naive IST datetimes or strings; the simulator uses ISO strings."""
+    if not v:
+        return None
+    dt = v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
+    return dt if dt.tzinfo else dt.replace(tzinfo=IST)
 
 
 def _item(kind: str, severity: str, message: str, symbol: str | None = None,
@@ -51,6 +66,7 @@ class Reconciler:
                                        "updated_orders": 0, "acknowledged": False}
         self.protection: dict[str, Any] = {"ok": True, "checked_at": None, "issues": []}
         self._first_seen: dict[str, datetime] = {}
+        self._journaled: set[str] = set()
 
     # ================================================================ reconciliation
 
@@ -76,10 +92,12 @@ class Reconciler:
                     updated += 1
                     await self.engine.handle_update(o)
             await self.engine.wait_idle()
+            await self.link_manual_exits(list(book.values()))
 
             # 2. Live MIS orders this app did not place.
             for oid, o in book.items():
-                if oid not in ours and o.get("product") == "MIS" and not is_terminal(o.get("status")):
+                if oid not in ours and o.get("product") == "MIS" and not is_terminal(o.get("status")) \
+                    and self.conn.execute("SELECT 1 FROM orders WHERE order_id = ?", (oid,)).fetchone() is None:
                     items.append(_item("UNKNOWN_ORDER", "warning",
                                        f"open order {oid} ({o['transaction_type']} {o['quantity']} "
                                        f"{o['tradingsymbol']} {o['order_type']}) was not placed by this app",
@@ -107,6 +125,31 @@ class Reconciler:
             self.engine.audit("RECONCILE_ERROR", str(exc), level=logging.ERROR)
         self.notify()
         return self.report
+
+    async def link_manual_exits(self, book: list[dict[str, Any]] | None = None) -> int:
+        """Link outside orders that closed (part of) an open trade. Returns how many were linked."""
+        if self.engine.halted:
+            return 0  # during kill switch / square-off the broker positions are being flattened
+        book = book if book is not None else await self.broker.orders()
+        ours = {r[0] for r in self.conn.execute("SELECT order_id FROM orders")}
+        open_trades = {k: list(v) for k, v in self.engine.open_by_instrument().items()}
+        linked = 0
+        for o in sorted(book, key=lambda x: str(x.get("order_timestamp") or "")):
+            if o["order_id"] in ours or o.get("product") != "MIS" or not int(o.get("filled_quantity") or 0):
+                continue
+            trades = open_trades.get((o["exchange"], o["tradingsymbol"]), [])
+            placed = _when(o.get("order_timestamp"))
+            for n, (tid, signed) in enumerate(trades):
+                reduces = (signed > 0 and o["transaction_type"] == "SELL") or (signed < 0 and o["transaction_type"] == "BUY")
+                t = self.conn.execute("SELECT entry_time FROM trades WHERE id = ?", (tid,)).fetchone()
+                after_entry = placed is None or not t["entry_time"] or placed >= datetime.fromisoformat(t["entry_time"])
+                if reduces and after_entry and int(o["quantity"]) <= abs(signed):
+                    await self.engine.link_external_exit(tid, o)
+                    q = int(o["filled_quantity"])
+                    trades[n] = (tid, signed - q if signed > 0 else signed + q)
+                    linked += 1
+                    break
+        return linked
 
     def acknowledge(self) -> None:
         if self.report["status"] in ("PENDING", "ERROR"):
@@ -185,6 +228,10 @@ class Reconciler:
     async def check_protection(self) -> dict[str, Any]:
         """Periodic check for the red banner. Issues must persist past GRACE_S to be shown."""
         try:
+            await self.link_manual_exits()
+        except Exception:  # noqa: BLE001 - never let this stop the protection check
+            log.exception("manual exit linking failed")
+        try:
             positions = await self.broker.positions()
         except Exception as exc:  # noqa: BLE001 - if we cannot look, we cannot confirm protection
             self.protection = {"ok": False, "checked_at": self.now().isoformat(),
@@ -207,6 +254,11 @@ class Reconciler:
         if was_ok and shown:
             for i in shown:
                 self.engine.audit("UNPROTECTED", i["message"], i["trade_id"], level=logging.ERROR)
+        for i in shown:
+            key = i["message"].split(":")[0]
+            if i["trade_id"] and key not in self._journaled:
+                self._journaled.add(key)
+                self.engine.journal.record(i["trade_id"], "PROTECTION", message=i["message"])
         if was_ok != (not shown):
             self.notify()
         return self.protection

@@ -189,6 +189,35 @@ MIGRATIONS: list[str] = [
         message      TEXT
     );
     """,
+    # 5: trade journal (append-only events; notes and tags are the only editable fields)
+    """
+    CREATE TABLE journal (
+        trade_id       INTEGER PRIMARY KEY REFERENCES trades(id),
+        created_at     TEXT NOT NULL,
+        exchange       TEXT NOT NULL,
+        tradingsymbol  TEXT NOT NULL,
+        side           TEXT NOT NULL,
+        dry_run        INTEGER NOT NULL,
+        notes          TEXT NOT NULL DEFAULT '',
+        tags           TEXT NOT NULL DEFAULT '[]'      -- JSON list
+    );
+
+    CREATE TABLE journal_events (
+        id        INTEGER PRIMARY KEY,
+        trade_id  INTEGER NOT NULL REFERENCES journal(trade_id),
+        ts        TEXT NOT NULL,
+        kind      TEXT NOT NULL,
+        data      TEXT NOT NULL                        -- JSON
+    );
+    CREATE INDEX journal_events_trade ON journal_events(trade_id, id);
+
+    CREATE TRIGGER journal_events_no_update BEFORE UPDATE ON journal_events
+    BEGIN SELECT RAISE(ABORT, 'journal events are append-only'); END;
+    CREATE TRIGGER journal_events_no_delete BEFORE DELETE ON journal_events
+    BEGIN SELECT RAISE(ABORT, 'journal events are append-only'); END;
+    CREATE TRIGGER journal_fixed_fields BEFORE UPDATE OF trade_id, created_at, exchange, tradingsymbol, side, dry_run
+    ON journal BEGIN SELECT RAISE(ABORT, 'only notes and tags can be edited'); END;
+    """,
 ]
 
 
