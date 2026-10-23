@@ -130,6 +130,22 @@ class FakeKite:
         o["status"] = "COMPLETE" if total == o["quantity"] else "OPEN"
         return dict(o)
 
+    def historical_data(self, instrument_token, from_date, to_date, interval, continuous=False, oi=False):
+        """Synthetic candles: close rises 0.1 per candle from 100; daily volume 1000; OI 5000."""
+        self._record("historical_data", instrument_token, interval, oi)
+        from datetime import timedelta
+        step = timedelta(days=1) if interval == "day" else timedelta(minutes=int(interval.replace("minute", "") or 1))
+        out, t, n = [], from_date, 0
+        while t <= to_date and n < 500:
+            c = 100 + 0.1 * n
+            row = {"date": t, "open": c, "high": c + 0.5, "low": c - 0.5, "close": c, "volume": 1000}
+            if oi:
+                row["oi"] = 5000
+            out.append(row)
+            t += step
+            n += 1
+        return out
+
     def get_virtual_contract_note(self, params):
         self._record("get_virtual_contract_note", params)
         return [{"order_id": p["order_id"], "tradingsymbol": p["tradingsymbol"],
@@ -145,6 +161,7 @@ class FakeKite:
 
 class FakeWs:
     MODE_QUOTE = "quote"
+    MODE_FULL = "full"
 
     def __init__(self):
         self.sent = []

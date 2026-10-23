@@ -32,13 +32,19 @@ class PriceHub:
         self._dirty: set[int] = set()
         self._clients: set[Client] = set()
 
-    def _set(self, token: int, ltp: float, close: float | None, ts: datetime | None) -> None:
-        self.prices[token] = {
+    def _set(self, token: int, ltp: float, close: float | None, ts: Any, extra: dict[str, Any]) -> None:
+        prev = self.prices.get(token, {})
+        p = {
             "ltp": ltp,
             "close": close,
             "change": _pct(ltp, close),
-            "ts": ts.isoformat() if ts else None,
+            "ts": ts.isoformat() if hasattr(ts, "isoformat") else ts,
         }
+        # Screener fields; kept from the previous update when a packet lacks them (e.g. ltp mode).
+        for k in ("volume", "vwap", "open", "high", "low", "oi"):
+            v = extra.get(k)
+            p[k] = v if v is not None else prev.get(k)
+        self.prices[token] = p
         self._dirty.add(token)
 
     def update_from_ticks(self, ticks: list[dict[str, Any]]) -> None:
@@ -48,11 +54,14 @@ class PriceHub:
             ltp = t.get("last_price")
             if token is None or ltp is None:
                 continue
-            close = (t.get("ohlc") or {}).get("close")
+            ohlc = t.get("ohlc") or {}
+            close = ohlc.get("close")
             if close is None and token in self.prices:
                 close = self.prices[token]["close"]  # ltp-mode ticks carry no close
-            self._set(int(token), float(ltp), close,
-                      t.get("exchange_timestamp") or t.get("last_trade_time"))
+            self._set(int(token), float(ltp), close, t.get("exchange_timestamp") or t.get("last_trade_time"),
+                      {"volume": t.get("volume_traded"), "vwap": t.get("average_traded_price"),
+                       "open": ohlc.get("open"), "high": ohlc.get("high"), "low": ohlc.get("low"),
+                       "oi": t.get("oi")})
 
     def update_from_quotes(self, quotes: dict[str, dict[str, Any]]) -> None:
         """Response of Kite's REST quote endpoint, used to seed prices."""
@@ -60,7 +69,10 @@ class PriceHub:
             token, ltp = q.get("instrument_token"), q.get("last_price")
             if token is None or ltp is None:
                 continue
-            self._set(int(token), float(ltp), (q.get("ohlc") or {}).get("close"), q.get("timestamp"))
+            ohlc = q.get("ohlc") or {}
+            self._set(int(token), float(ltp), ohlc.get("close"), q.get("timestamp"),
+                      {"volume": q.get("volume"), "vwap": q.get("average_price"), "open": ohlc.get("open"),
+                       "high": ohlc.get("high"), "low": ohlc.get("low"), "oi": q.get("oi")})
 
     def missing(self, tokens: set[int]) -> set[int]:
         return tokens - self.prices.keys()

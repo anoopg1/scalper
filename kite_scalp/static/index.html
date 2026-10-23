@@ -226,6 +226,27 @@
   .recon-items .sev-error { color: var(--down); } .recon-items .sev-warning { color: var(--warn); }
   nav a .alert-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--down); margin-left: 6px; }
 
+  /* screener */
+  #v-screener { display: none; }
+  #v-screener.active { display: grid; grid-template-columns: 320px minmax(0, 1fr); }
+  .sc-side { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; min-height: 0; padding: 12px 14px 20px; }
+  .sc-side h3 { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+  .sc-side h3:first-child { margin-top: 2px; }
+  .sc-row { display: grid; grid-template-columns: 1fr 70px 70px; gap: 6px; align-items: center; margin-bottom: 5px; font-size: 13px; }
+  .sc-row input, .sc-ind input, .sc-side select { font: inherit; font-size: 13px; height: 28px; border: 1px solid var(--line); border-radius: 6px;
+                                                  background: var(--panel); color: var(--fg); padding: 0 6px; min-width: 0; width: 100%; }
+  .sc-row .src { font-size: 10px; color: var(--faint); margin-left: 4px; }
+  .sc-ind { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+  .sc-checks { max-height: 150px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 13px; }
+  .sc-checks label { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+  .sc-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .sc-status { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--line);
+               background: var(--panel); font-size: 13px; color: var(--muted); }
+  .sc-status strong { color: var(--fg); }
+  th .ord { font-size: 10px; color: var(--accent); margin-left: 2px; vertical-align: super; }
+  @media (max-width: 900px) { #v-screener.active { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+                              .sc-side { border-right: none; border-bottom: 1px solid var(--line); max-height: 45vh; } }
+
   /* journal */
   .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .filters .field { height: 32px; }
@@ -325,6 +346,7 @@
     <a href="#watchlist" data-view="watchlist">Watchlist</a>
     <a href="#event" data-view="event">Event<span class="n" id="n-events" hidden></span></a>
     <a href="#positions" data-view="positions">Positions<span class="n" id="n-pos" hidden></span><span class="alert-dot" id="pos-alert" hidden title="Protection not confirmed"></span></a>
+    <a href="#screener" data-view="screener">Screener</a>
     <a href="#journal" data-view="journal">Journal</a>
     <a href="#diagnostics" data-view="diagnostics">Diagnostics</a>
   </nav>
@@ -399,6 +421,37 @@
       <div class="box" id="box-done" hidden><div class="box-head"><h2>Cancelled &amp; rejected</h2><span class="count" id="c-done"></span></div><div class="table-wrap" id="pos-done"></div></div>
       <div class="box"><div class="box-head"><h2>Activity</h2></div><div class="log" id="activity"></div></div>
     </div>
+  </div>
+
+  <!-- ======================================================== Screener -->
+  <div class="view" id="v-screener">
+    <aside class="sc-side">
+      <h3>Screen</h3>
+      <select id="sc-saved" onchange="loadScreen()"></select>
+      <div class="sc-btns">
+        <button class="btn sm" onclick="saveScreen(false)" id="sc-save">Save</button>
+        <button class="btn sm" onclick="saveScreen(true)">Save as…</button>
+        <button class="btn sm" onclick="deleteScreen()" id="sc-del">Delete</button>
+        <button class="btn sm" onclick="resetScreen()">Reset</button>
+      </div>
+      <h3>Universe</h3>
+      <div class="sc-checks" id="sc-universe"></div>
+      <h3>Filters <span style="text-transform:none;letter-spacing:0;font-weight:400">(min / max)</span></h3>
+      <div id="sc-filters"></div>
+      <h3>Indicators</h3>
+      <div class="sc-ind">
+        <label>Candle interval<select id="sc-interval"></select></label>
+        <label>EMA period<input id="sc-ema" inputmode="numeric"></label>
+        <label>RSI period<input id="sc-rsi" inputmode="numeric"></label>
+        <label>Avg volume days<input id="sc-avgdays" inputmode="numeric"></label>
+        <label>Refresh (s)<input id="sc-refresh" inputmode="numeric"></label>
+      </div>
+      <p class="muted" style="font-size:12px;margin:12px 0 0">The screener only reads prices and candles. It never places orders.</p>
+    </aside>
+    <section class="pane">
+      <div class="sc-status" id="sc-status">Loading…</div>
+      <div class="table-wrap" id="sc-results"></div>
+    </section>
   </div>
 
   <!-- ======================================================== Journal -->
@@ -588,6 +641,7 @@ const fail = e => toast(e.message || String(e), true);
 function route() {
   const view = (location.hash || "#watchlist").slice(1);
   if (view === "journal" && typeof loadJournal === "function") loadJournal();
+  if (view === "screener" && typeof initScreener === "function") initScreener();
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.view === view);
   for (const v of document.querySelectorAll(".view")) v.classList.toggle("active", v.id === "v-" + view);
 }
@@ -1328,6 +1382,171 @@ function renderProtection(p) {
   $("prot-banner").hidden = !bad;
   $("pos-alert").hidden = !bad;
   $("prot-list").replaceChildren(...(p.issues || []).map(i => el("li", {}, i.message)));
+}
+
+// ------------------------------------------------------------ screener
+
+let scMeta = null, scConfig = null, scScreens = [], scTimer = null, scLast = null;
+const SC_COLS = [
+  ["symbol", "Instrument"], ["ltp", "LTP"], ["change_pct", "Chg %"], ["volume", "Volume"], ["rvol", "Vol / avg"],
+  ["vwap_pct", "vs VWAP %"], ["from_high_pct", "Below high %"], ["from_low_pct", "Above low %"],
+  ["ema_pct", "vs EMA %"], ["rsi", "RSI"], ["oi_change_pct", "OI chg %"]];
+
+async function initScreener() {
+  if (!scMeta) scMeta = await api("/api/screener/meta");
+  scScreens = await api("/api/screens");
+  if (!scConfig) scConfig = store.get("screenerConfig", null) || JSON.parse(JSON.stringify(scMeta.defaults));
+  renderScreenerForm();
+  runScreener();
+}
+
+function renderScreenerForm() {
+  const sel = store.get("screenerSelected", "");
+  $("sc-saved").replaceChildren(el("option", { value: "" }, "— unsaved screen —"),
+    ...scScreens.map(sc => el("option", { value: sc.id }, sc.name)));
+  $("sc-saved").value = scScreens.some(sc => String(sc.id) === String(sel)) ? sel : "";
+  $("sc-save").disabled = $("sc-del").disabled = !$("sc-saved").value;
+
+  const u = scConfig.universe;
+  const check = (label, on, onchange, bold) => el("label", {}, el("input", { type: "checkbox", checked: on, onchange }),
+    bold ? el("strong", {}, label) : label);
+  const toggle = (part, id) => e => {
+    let cur = scConfig.universe[part];
+    const all = part === "watchlists" ? scMeta.watchlists.map(w => w.id) : scMeta.indices.map(i => i.kite_symbol);
+    if (cur === "all") cur = [...all];
+    cur = e.target.checked ? [...new Set([...cur, id])] : cur.filter(x => x !== id);
+    scConfig.universe[part] = cur.length === all.length ? "all" : cur;
+    changed(); renderScreenerForm();
+  };
+  const isOn = (part, id) => u[part] === "all" || u[part].includes(id);
+  $("sc-universe").replaceChildren(
+    check("All watchlists", u.watchlists === "all", e => { scConfig.universe.watchlists = e.target.checked ? "all" : []; changed(); renderScreenerForm(); }, true),
+    ...scMeta.watchlists.map(w => check(w.name, isOn("watchlists", w.id), toggle("watchlists", w.id))),
+    check("All index constituents", u.indices === "all", e => { scConfig.universe.indices = e.target.checked ? "all" : []; changed(); renderScreenerForm(); }, true),
+    ...scMeta.indices.map(i => check(i.name, isOn("indices", i.kite_symbol), toggle("indices", i.kite_symbol))));
+
+  $("sc-filters").replaceChildren(...Object.entries(scMeta.fields).map(([k, f]) => {
+    const cur = scConfig.filters[k] || {};
+    const inp = which => el("input", { inputmode: "decimal", placeholder: which, value: cur[which] ?? "",
+      oninput: e => { const v = e.target.value.trim(); const g = scConfig.filters[k] || {};
+        if (v === "") delete g[which]; else g[which] = v;
+        if (Object.keys(g).length) scConfig.filters[k] = g; else delete scConfig.filters[k]; changed(); } });
+    return el("div", { class: "sc-row" }, el("span", {}, f.label, f.source !== "live" ? el("span", { class: "src", title: "from historical candles" }, "candles") : null), inp("min"), inp("max"));
+  }));
+
+  const ind = scConfig.indicators;
+  $("sc-interval").replaceChildren(...scMeta.intervals.map(i => el("option", { value: i }, i)));
+  $("sc-interval").value = ind.interval;
+  $("sc-ema").value = ind.ema_period; $("sc-rsi").value = ind.rsi_period; $("sc-avgdays").value = ind.avg_volume_days;
+  $("sc-refresh").value = scConfig.refresh_s;
+}
+
+for (const [id, key] of [["sc-interval", "interval"], ["sc-ema", "ema_period"], ["sc-rsi", "rsi_period"], ["sc-avgdays", "avg_volume_days"]]) {
+  $(id).addEventListener(id === "sc-interval" ? "change" : "input", e => { scConfig.indicators[key] = e.target.value; changed(); });
+}
+$("sc-refresh").addEventListener("input", e => { scConfig.refresh_s = e.target.value; changed(); });
+
+function changed() {
+  store.set("screenerConfig", scConfig);
+  clearTimeout(changed.t); changed.t = setTimeout(runScreener, 400);
+}
+
+async function runScreener() {
+  clearTimeout(scTimer);
+  if (location.hash !== "#screener") return;
+  let r;
+  try { r = await send("POST", "/api/screener/run", scConfig); }
+  catch (e) { $("sc-status").replaceChildren(el("span", { class: "note-err" }, e.message)); scTimer = setTimeout(runScreener, 10000); return; }
+  scLast = r;
+  renderScreenerResults();
+  scTimer = setTimeout(runScreener, r.config.refresh_s * 1000);
+}
+
+function renderScreenerResults() {
+  const r = scLast; if (!r) return;
+  const bits = [el("span", {}, el("strong", {}, `${r.matched}`), ` of ${r.universe} match`)];
+  if (r.waiting) bits.push(el("span", { title: "These rows need candle data that has not been fetched yet" }, `${r.waiting} waiting for candle data`));
+  if (r.pending_intraday || r.pending_daily) bits.push(el("span", {}, `fetching candles: ${r.pending_intraday} intraday, ${r.pending_daily} daily (Kite allows 3/s)`));
+  if (!r.logged_in) bits.push(el("span", { class: "note-err" }, "log in to fetch candles"));
+  if (r.candle_error) bits.push(el("span", { class: "note-err", title: r.candle_error }, "candle fetch error"));
+  bits.push(el("span", { class: "spacer" }), el("span", {}, `refreshed ${new Date(r.ran_at).toLocaleTimeString("en-IN")} · every ${r.config.refresh_s}s`));
+  $("sc-status").replaceChildren(...bits);
+
+  const sort = r.config.sort;
+  const th = ([key, label], i) => {
+    const pos = sort.findIndex(s => s.key === key);
+    return el("th", { class: i ? "num" : "", title: "Click: primary sort · Shift-click: secondary sort",
+      onclick: e => {
+        const s = scConfig.sort;
+        if (e.shiftKey && s.length && s[0].key !== key) {
+          scConfig.sort = [s[0], { key, dir: s[1] && s[1].key === key && s[1].dir === "desc" ? "asc" : "desc" }];
+        } else {
+          scConfig.sort = [{ key, dir: s[0] && s[0].key === key && s[0].dir === "desc" ? "asc" : (key === "symbol" ? "asc" : "desc") }, ...(s[0] && s[0].key !== key ? [s[0]] : [])].slice(0, 2);
+        }
+        changed();
+      } }, label, pos >= 0 ? el("span", { class: "arrow" }, sort[pos].dir === "asc" ? "↑" : "↓") : null,
+      pos >= 0 ? el("span", { class: "ord" }, String(pos + 1)) : null);
+  };
+  const n = (v, d = 2, suffix = "") => v == null ? el("span", { class: "muted" }, "…") : `${Number(v).toFixed(d)}${suffix}`;
+  const sg = (v, d = 2) => v == null ? el("span", { class: "muted" }, "…") : el("span", { class: dir(v) }, signed(v, "%"));
+  const vol = v => v == null ? "—" : v >= 1e7 ? (v / 1e7).toFixed(2) + " Cr" : v >= 1e5 ? (v / 1e5).toFixed(2) + " L" : v.toLocaleString("en-IN");
+  if (!r.rows.length) { $("sc-results").replaceChildren(el("div", { class: "empty" }, r.waiting ? "No matches yet — some rows are still waiting for candle data." : "No instruments match these filters.")); return; }
+  $("sc-results").replaceChildren(el("table", { class: "q" },
+    el("thead", {}, el("tr", {}, ...SC_COLS.map(th), el("th", { class: "nosort" }, ""))),
+    el("tbody", {}, r.rows.map(x => {
+      const row = { token: x.instrument_token, symbol: x.tradingsymbol, exchange: x.exchange, tick: x.tick_size, segment: x.segment };
+      return el("tr", {},
+        el("td", {}, el("div", { class: "sym" }, x.tradingsymbol, el("span", { class: "ex" }, x.exchange)),
+          el("div", { class: "co", title: x.sources.join(", ") }, x.name || x.sources.join(", "))),
+        pc("td", x.instrument_token, "ltp"), pc("td", x.instrument_token, "pct"),
+        el("td", { class: "num" }, vol(x.volume)),
+        el("td", { class: "num", title: x.avg_volume ? `avg ${vol(x.avg_volume)}` : "" }, x.rvol == null ? n(null) : `${x.rvol.toFixed(2)}×`),
+        el("td", { class: "num" }, sg(x.vwap_pct)), el("td", { class: "num" }, n(x.from_high_pct)), el("td", { class: "num" }, n(x.from_low_pct)),
+        el("td", { class: "num", title: x.ema ? `EMA ${x.ema.toFixed(2)} from ${x.candles} candles` : "" }, sg(x.ema_pct)),
+        el("td", { class: "num" + (x.rsi >= 70 ? " down" : x.rsi != null && x.rsi <= 30 ? " up" : "") }, n(x.rsi, 1)),
+        el("td", { class: "num" }, x.exchange === "NFO" ? sg(x.oi_change_pct) : "—"),
+        el("td", { class: "acts" }, el("span", { class: "acts-in" },
+          el("button", { class: "act-btn", title: "Add to a watchlist", onclick: e => openAddMenu(e, row) }, icon("plus"), el("span", { class: "lbl" }, "Watchlist")),
+          el("button", { class: "act-btn", disabled: x.instrument_type === "CE" || x.instrument_type === "PE",
+            title: "Send to Event Page", onclick: () => openAddForm(row) }, icon("send"), el("span", { class: "lbl" }, "Event")))));
+    }))));
+}
+
+function loadScreen() {
+  const id = $("sc-saved").value;
+  store.set("screenerSelected", id);
+  if (id) scConfig = JSON.parse(JSON.stringify(scScreens.find(sc => String(sc.id) === id).config));
+  renderScreenerForm(); changed();
+}
+
+async function saveScreen(asNew) {
+  const id = $("sc-saved").value;
+  try {
+    if (asNew || !id) {
+      const name = prompt("Name this screen:", ""); if (!name) return;
+      const r = await send("POST", "/api/screens", { name, config: scConfig });
+      store.set("screenerSelected", String(r.id));
+      toast(`Saved screen “${name}”`);
+    } else {
+      const sc = scScreens.find(x => String(x.id) === id);
+      await send("PUT", `/api/screens/${id}`, { name: sc.name, config: scConfig });
+      toast(`Updated “${sc.name}”`);
+    }
+  } catch (e) { fail(e); }
+  scScreens = await api("/api/screens"); renderScreenerForm();
+}
+
+async function deleteScreen() {
+  const id = $("sc-saved").value; if (!id) return;
+  const sc = scScreens.find(x => String(x.id) === id);
+  if (!confirm(`Delete screen “${sc.name}”?`)) return;
+  try { await send("DELETE", `/api/screens/${id}`); store.set("screenerSelected", ""); toast("Deleted"); } catch (e) { fail(e); }
+  scScreens = await api("/api/screens"); renderScreenerForm();
+}
+
+function resetScreen() {
+  scConfig = JSON.parse(JSON.stringify(scMeta.defaults));
+  store.set("screenerSelected", ""); renderScreenerForm(); changed();
 }
 
 // ------------------------------------------------------------ journal

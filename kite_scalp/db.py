@@ -218,6 +218,36 @@ MIGRATIONS: list[str] = [
     CREATE TRIGGER journal_fixed_fields BEFORE UPDATE OF trade_id, created_at, exchange, tradingsymbol, side, dry_run
     ON journal BEGIN SELECT RAISE(ABORT, 'only notes and tags can be edited'); END;
     """,
+    # 6: screener (cached historical candles, saved screens)
+    """
+    CREATE TABLE candles (
+        instrument_token  INTEGER NOT NULL,
+        interval          TEXT NOT NULL,
+        ts                TEXT NOT NULL,             -- candle start, ISO with offset
+        open              REAL NOT NULL,
+        high              REAL NOT NULL,
+        low               REAL NOT NULL,
+        close             REAL NOT NULL,
+        volume            INTEGER NOT NULL,
+        oi                INTEGER,
+        PRIMARY KEY (instrument_token, interval, ts)
+    );
+
+    CREATE TABLE candle_fetch (
+        instrument_token  INTEGER NOT NULL,
+        interval          TEXT NOT NULL,
+        fetched_at        TEXT NOT NULL,
+        PRIMARY KEY (instrument_token, interval)
+    );
+
+    CREATE TABLE screens (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT NOT NULL UNIQUE,
+        config      TEXT NOT NULL,                   -- JSON
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+    );
+    """,
 ]
 
 

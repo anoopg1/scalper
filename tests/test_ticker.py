@@ -107,3 +107,15 @@ async def test_stop(svc):
 def test_token_cap(svc):
     svc.set_tokens(set(range(MAX_TOKENS + 10)))
     assert svc.status.subscribed == MAX_TOKENS
+
+
+async def test_futures_stream_in_full_mode_for_oi(svc):
+    svc.set_tokens({1, 2, 3}, full={3})
+    svc.start("key", "tok")
+    kws = FakeTicker.instances[-1]
+    kws.fire_connect()
+    assert ("mode", "quote", [1, 2]) in kws.sent and ("mode", "full", [3]) in kws.sent
+    await settle()
+    kws.sent.clear()
+    svc.set_tokens({1, 2, 3}, full={2, 3})                   # only token 2 changes mode
+    assert kws.sent == [("mode", "full", [2])]

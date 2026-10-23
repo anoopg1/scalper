@@ -24,8 +24,9 @@ from .throttle import RateLimiter
 
 log = logging.getLogger(__name__)
 
-# Kite limits: quote/ltp 1 req/s, everything else 10 req/s. Stay just under.
+# Kite limits: quote/ltp 1 req/s, historical 3 req/s, everything else 10 req/s. Stay just under.
 QUOTE_LIMIT = (1, 1.05)
+HISTORICAL_LIMIT = (3, 1.05)
 GENERAL_LIMIT = (9, 1.0)
 
 
@@ -60,6 +61,7 @@ class KiteGateway:
         self._on_token_invalid = on_token_invalid
         self._quote_limiter = RateLimiter(*QUOTE_LIMIT)
         self._general_limiter = RateLimiter(*GENERAL_LIMIT)
+        self._historical_limiter = RateLimiter(*HISTORICAL_LIMIT)
         self.status = ApiStatus()
         self.has_token = False
 
@@ -100,6 +102,12 @@ class KiteGateway:
     async def quote(self, keys: list[str]) -> dict[str, Any]:
         """Full quote. Max 500 keys."""
         return await self._call(self._quote_limiter, self._kite.quote, *keys)
+
+    async def historical(self, instrument_token: int, from_dt: datetime, to_dt: datetime, interval: str,
+                         oi: bool = False) -> list[dict[str, Any]]:
+        """Candles (read-only). Shares one 3 req/s limiter across the process."""
+        return await self._call(self._historical_limiter, self._kite.historical_data, instrument_token,
+                                from_dt, to_dt, interval, False, oi)
 
     async def orders(self) -> list[dict[str, Any]]:
         """Today's order book for the whole account."""

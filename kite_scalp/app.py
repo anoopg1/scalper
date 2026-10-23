@@ -29,6 +29,7 @@ from . import __version__
 from . import constituents as cons
 from . import instruments as inst
 from . import journal as jr
+from . import screener as scr
 from . import events as evs
 from . import watchlists as wl
 from .broker import BrokerError, DryRunBroker, LiveBroker
@@ -118,6 +119,8 @@ class AppState:
                                    notify=self.notify_trades)
         self.reconciler = Reconciler(self.db, self.broker, self.engine, now, notify=self.notify_trades)
         self.journal = self.engine.journal
+        self.candles = scr.CandleCache(self.db, self.gateway.historical, now,
+                                       logged_in=lambda: not self.login_needed)
         self._placing: set[int] = set()
         self._notify_pending = False
         self.ticker = TickerService(self._on_ticks, now,
@@ -337,9 +340,14 @@ class AppState:
     def wanted_tokens(self) -> set[int]:
         return cons.subscribed_tokens(self.db, self.index_config) | wl.all_tokens(self.db)
 
+    def is_fno(self, token: int) -> bool:
+        r = self.db.execute("SELECT exchange FROM instruments WHERE instrument_token = ?", (token,)).fetchone()
+        return bool(r and r[0] == "NFO")
+
     def update_subscriptions(self) -> None:
         tokens = self.wanted_tokens()
-        self.ticker.set_tokens(tokens)
+        full = {r[0] for r in self.db.execute("SELECT instrument_token FROM instruments WHERE exchange = 'NFO'")}
+        self.ticker.set_tokens(tokens, full=tokens & full)  # F&O in full mode for open interest
         if not self.login_needed and self.prices.missing(tokens):
             self.spawn(self.seed_prices())
 
@@ -455,7 +463,8 @@ def create_app(
         tasks = [asyncio.create_task(probe_loop(state)), asyncio.create_task(state.prices.run()),
                  asyncio.create_task(order_poll_loop(state)),
                  asyncio.create_task(squareoff_loop(state)),
-                 asyncio.create_task(charges_loop(state))] if background_tasks else []
+                 asyncio.create_task(charges_loop(state)),
+                 asyncio.create_task(state.candles.work(state.is_fno))] if background_tasks else []
         try:
             yield
         finally:
@@ -486,6 +495,10 @@ def create_app(
 
     @app.exception_handler(jr.JournalError)
     async def journal_error(request: Request, exc: jr.JournalError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(scr.ScreenerError)
+    async def screener_error(request: Request, exc: scr.ScreenerError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
     @app.exception_handler(EngineError)
@@ -786,6 +799,45 @@ def create_app(
     async def journal_charges(request: Request) -> dict[str, Any]:
         """Fetch Kite charges now for closed trades that lack them."""
         return {"updated": await st(request).fetch_charges()}
+
+    # ------------------------------------------------------------ Screener (read-only; never orders)
+
+    @app.get("/api/screener/meta")
+    async def screener_meta(request: Request) -> dict[str, Any]:
+        state = st(request)
+        return {"fields": {k: {"label": v[0], "source": v[1]} for k, v in scr.FIELDS.items()},
+                "intervals": list(scr.INTERVALS), "defaults": scr.DEFAULT_CONFIG,
+                "watchlists": [{"id": w["id"], "name": w["name"]} for w in wl.list_all(state.db)],
+                "indices": [{"kite_symbol": i.kite_symbol, "name": i.name} for i in state.index_config.sources]}
+
+    @app.post("/api/screener/run")
+    async def screener_run(request: Request) -> dict[str, Any]:
+        state = st(request)
+        cfg = scr.validate_config(await request.json())
+        uni = scr.universe(state.db, cfg, state.index_config)
+        result = scr.evaluate(cfg, uni, state.prices.prices, state.candles)
+        return {**result, "config": cfg, "ran_at": state.now().isoformat(), "logged_in": not state.login_needed}
+
+    @app.get("/api/screens")
+    async def screens(request: Request) -> list[dict[str, Any]]:
+        return scr.list_screens(st(request).db)
+
+    @app.post("/api/screens", status_code=201)
+    async def create_screen(request: Request) -> dict[str, Any]:
+        state = st(request)
+        body = await request.json()
+        return {"id": scr.save_screen(state.db, body.get("name", ""), body.get("config") or {}, state.now())}
+
+    @app.put("/api/screens/{screen_id}")
+    async def update_screen(request: Request, screen_id: int) -> dict[str, Any]:
+        state = st(request)
+        body = await request.json()
+        return {"id": scr.save_screen(state.db, body.get("name", ""), body.get("config") or {}, state.now(),
+                                      screen_id)}
+
+    @app.delete("/api/screens/{screen_id}", status_code=204)
+    async def remove_screen(request: Request, screen_id: int) -> None:
+        scr.delete_screen(st(request).db, screen_id)
 
     @app.get("/api/audit")
     async def audit(request: Request, limit: int = 100) -> list[dict[str, Any]]:

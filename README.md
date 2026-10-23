@@ -153,6 +153,26 @@ What changes in live mode:
 
 Switch back to `DRY_RUN=true` at any time; live trades stay recorded in the database.
 
+## Screener
+
+The Screener only reads prices and candles; it never places orders.
+
+- **Universe:** your watchlists and index constituents (tick the ones to include).
+- **Filters (min/max):** LTP, % change, day volume, volume vs average daily volume, price vs VWAP, % below day high, % above day low, price vs EMA, RSI, and OI change for F&O.
+- **Sorting:** click a column for the primary sort; Shift-click another for the secondary sort.
+- **Saved screens:** name and save screens. Your current settings are remembered in the browser. Results refresh every N seconds (default 30).
+- **From a result:** **Event** opens the same add form as the Watchlist; **Watchlist** adds the instrument to one of your watchlists.
+
+**Where the numbers come from (Kite limits checked 2026-10-22):**
+
+| Data | Source | Cost |
+|---|---|---|
+| LTP, % change, volume, VWAP, day high/low, OI | Live ticks already streamed for the universe (quote mode; F&O in full mode for OI) | No extra requests; far below 3,000 instruments per connection |
+| EMA, RSI | Intraday candles (interval of your choice) | Fetched only after a new candle closes, at most 3 per second |
+| Avg daily volume, previous-day OI | Daily candles | Fetched once per instrument per day |
+
+Candles are cached in SQLite. Instruments that already pass the live filters are fetched first. Rows whose candle data hasn't arrived are counted as "waiting for candle data", never shown with stale numbers. A full first load of about 215 instruments takes about 80 seconds.
+
 ## Trade journal
 
 - **What's recorded:** each Buy/Sell creates a journal record. Every state change is appended as an event with a timestamp: placed, each fill (incremental qty and price), legs placed/resized/filled/cancelled, exits, flags, protection not confirmed, status changes, charges. The database refuses any edit or delete of recorded events; only **notes** and **tags** can be changed.
@@ -206,6 +226,8 @@ kite_scalp/
   squareoff.py      kill switch and auto square-off
   reconcile.py      startup reconciliation, protection check, manual-exit linking
   journal.py        trade journal: append-only events, derived summaries, stats, CSV
+  screener.py       screener: config, universe, candle cache and budget, filters, sorting, saved screens
+  indicators.py     EMA and RSI (Wilder)
 config/
   indices.toml      indices and their constituent CSV sources
   app.py            FastAPI app

@@ -2,6 +2,22 @@
 
 Decisions not specified in the original brief.
 
+## Screener — 2026-10-22
+
+Kite limits checked against kite.trade docs on 2026-10-22: 3 WebSocket connections × 3,000 instruments; quote mode carries volume, average traded price (VWAP) and OHLC; full mode adds OI; historical candles 3 req/s; quote endpoint 1 req/s. Kite doesn't document the maximum days per historical request; requests here stay within 5 days (≤15-minute candles), 30 days (30/60-minute) and 90 days (daily).
+
+Decisions:
+- No new subscriptions. The universe (watchlists + index constituents, capped at 1,000) is already streamed by the ticker. NFO instruments are switched to full mode for OI; everything else stays in quote mode.
+- VWAP is Kite's "average traded price" from the tick.
+- Volume vs average = today's volume so far ÷ the average of the last N completed sessions (default 20). Early in the day it is naturally below 1.
+- OI change % = current OI vs the previous session's closing OI (from daily candles with `oi=1`).
+- EMA is seeded with an SMA; RSI uses Wilder smoothing. The forming candle's close is the live LTP, as charting platforms show it.
+- Intraday candles are re-fetched only after a new candle has closed; outside market hours, once after the close. Daily candles: once per instrument per day. Today's forming daily candle is stored but excluded from averages.
+- Candle fetching follows the latest screener run: instruments passing the live filters first, in result order. It stops two minutes after the Screener was last refreshed, and only runs while logged in.
+- A row with an active filter whose value isn't known yet is excluded and counted as "waiting for candle data". Stocks never match an OI filter.
+- Saved screens live in SQLite (`screens`). The working settings live in the browser's localStorage.
+- Refresh interval: 5–600 s; EMA period 2–200; RSI period 2–50; average-volume days 5–60.
+
 ## Journal — 2026-10-22
 
 You approved these before the build:

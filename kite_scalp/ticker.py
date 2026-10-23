@@ -74,6 +74,7 @@ class TickerService:
         self._gen = 0  # callbacks from a replaced ticker are ignored
         # Replaced wholesale (never mutated) so the reactor thread reads a consistent set.
         self._desired: frozenset[int] = frozenset()
+        self._full: frozenset[int] = frozenset()  # tokens streamed in full mode (adds OI): F&O
         self.status = TickerStatus()
         self.on_order_update: Callable[[dict[str, Any]], None] | None = None  # Stage 4
 
@@ -113,36 +114,51 @@ class TickerService:
         self.status.connected = False
         log.info("ticker stopped")
 
-    def set_tokens(self, tokens: set[int]) -> None:
+    def set_tokens(self, tokens: set[int], full: set[int] | None = None) -> None:
+        """Subscribe exactly `tokens`; those in `full` use full mode (OI), the rest quote mode."""
         tokens = set(tokens)
         if len(tokens) > MAX_TOKENS:
             log.error("%d tokens exceeds Kite's limit of %d; extra tokens dropped", len(tokens), MAX_TOKENS)
             tokens = set(sorted(tokens)[:MAX_TOKENS])
+        full_set = frozenset((full or set()) & tokens)
         add = sorted(tokens - self._desired)
         remove = sorted(self._desired - tokens)
+        remode = sorted((full_set ^ self._full) & (tokens & self._desired))
         self._desired = frozenset(tokens)
+        self._full = full_set
         self.status.subscribed = len(tokens)
-        if self._kws is not None and self.status.connected and (add or remove):
-            self._call(self._reactor_apply, self._kws, add, remove)
+        if self._kws is not None and self.status.connected and (add or remove or remode):
+            self._call(self._reactor_apply, self._kws, add, remove, remode, full_set)
 
     # ------------------------------------------------------------ reactor side
 
+    @staticmethod
+    def _set_modes(ws: Any, tokens: list[int], full: frozenset[int]) -> None:
+        quote = [t for t in tokens if t not in full]
+        fulls = [t for t in tokens if t in full]
+        if quote:
+            ws.set_mode(ws.MODE_QUOTE, quote)
+        if fulls:
+            ws.set_mode(ws.MODE_FULL, fulls)
+
     def _reactor_on_connect(self, gen: int, ws: Any) -> None:
-        tokens = list(self._desired)
+        tokens = sorted(self._desired)
         if tokens:
             ws.subscribe(tokens)
-            ws.set_mode(ws.MODE_QUOTE, tokens)
+            self._set_modes(ws, tokens, self._full)
         self._hop(gen, self._handle_up)
 
-    @staticmethod
-    def _reactor_apply(kws: Any, add: list[int], remove: list[int]) -> None:
+    @classmethod
+    def _reactor_apply(cls, kws: Any, add: list[int], remove: list[int], remode: list[int],
+                       full: frozenset[int]) -> None:
         if not kws.is_connected():
             return  # on_connect will subscribe the full desired set
         if remove:
             kws.unsubscribe(remove)
         if add:
             kws.subscribe(add)
-            kws.set_mode(kws.MODE_QUOTE, add)
+        if add or remode:
+            cls._set_modes(kws, sorted(set(add) | set(remode)), full)
 
     def _hop(self, gen: int, fn: Callable[..., None], *args: Any) -> None:
         loop = self._loop

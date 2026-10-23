@@ -586,3 +586,31 @@ def test_journal_api_charges_and_csv(env):
         assert r.headers["content-type"].startswith("text/csv") and "attachment" in r.headers["content-disposition"]
         assert r.text.splitlines()[1].startswith(f"{tid},DRY_RUN,")
         assert c.get("/api/journal/999").status_code == 404
+
+
+# ---------------------------------------------------------------- Screener
+
+
+def test_screener_api_and_saved_screens(env):
+    _, _, fakes, client = env
+    with client() as c:
+        _ready(c)
+        c.post("/api/indices/refresh")
+        state = c.app.state.s
+        state.prices.update_from_ticks([
+            {"instrument_token": 408065, "last_price": 102.0, "volume_traded": 3000, "average_traded_price": 101.0,
+             "ohlc": {"open": 100, "high": 103, "low": 99, "close": 100}},
+            {"instrument_token": 738561, "last_price": 1190.0, "volume_traded": 500, "average_traded_price": 1195.0,
+             "ohlc": {"open": 1200, "high": 1210, "low": 1185, "close": 1200}}])
+        meta = c.get("/api/screener/meta").json()
+        assert "rsi" in meta["fields"] and meta["indices"][0]["kite_symbol"] == "NIFTY 50"
+        r = c.post("/api/screener/run", json={"filters": {"change_pct": {"min": 0}},
+                                              "sort": [{"key": "change_pct", "dir": "desc"}]}).json()
+        assert [x["tradingsymbol"] for x in r["rows"]] == ["INFY"] and r["universe"] == 2
+        assert r["rows"][0]["tick_size"] == "0.05"                  # enough to open the Event form
+        assert c.post("/api/screener/run", json={"refresh_s": 0}).status_code == 400
+        sid = c.post("/api/screens", json={"name": "Up movers", "config": r["config"]}).json()["id"]
+        assert c.get("/api/screens").json()[0]["name"] == "Up movers"
+        assert c.put(f"/api/screens/{sid}", json={"name": "Movers", "config": {}}).status_code == 200
+        assert c.delete(f"/api/screens/{sid}").status_code == 204
+        assert not any(n in ("place_order", "modify_order", "cancel_order") for n, _ in fakes[0].calls)
