@@ -2,6 +2,20 @@
 
 Decisions not specified in the original brief.
 
+## Audit fixes — 2026-12-03
+
+The logs (Oct 22 – Dec 3) showed the LIVE app often running for days without a Kite session (tokens expire at 06:00 IST). Fixes:
+- **Auto square-off without a session** used to start a run every 5 s and record it as failed: 634 FAILED runs over 10 trading days, and no square-off happened on those days. It now waits. One AUTO_BLOCKED alert per day, a red banner, entries blocked, and the square-off runs as soon as you log in (until 15:30).
+- **Kill switch without a session** used to record a failed run and block entries. It is now refused with "Not logged in to Kite", and nothing else changes.
+- **Background checks without a session:** the protection check used to log a full traceback every 3 s (6,777 times; one day's log reached 7 MB). It now makes no Kite calls; during market hours (09:00–15:35) the banner says protection can't be checked. Order polling is skipped. Repeated failures are logged once per distinct message.
+- **Startup check before login** now waits ("log in to Kite first") instead of recording an error; it runs after login.
+- **LIVE and logged out:** the login banner is red and says fills, stop-losses and the 15:10 square-off are not being handled.
+- **Timed-out order requests:** a network error on place_order doesn't prove Kite refused the order. The engine now looks up the order book by the order's tag (`ks<trade><E|T|S|X>`) and adopts the order if Kite accepted it. Before, an entry could be marked "rejected" while a real order sat at Kite untracked and without a stop-loss, and a square-off exit could go unrecorded. Definite refusals (margin, IP, input) are never looked up.
+- **The startup check adopts tagged orders** this app placed but doesn't track, and lists each as ORDER_RECOVERED for acknowledgement.
+- `tzdata` pinned so the app starts on Windows (no system time-zone database there).
+
+Confirmed from the Oct 22 live log: Zerodha accepted a target and a stop-loss open together on the same 1-share position (AXISBANK and ADANIPORTS), and cancelled the other leg when the target filled.
+
 ## Screener — 2026-10-22
 
 Kite limits checked against kite.trade docs on 2026-10-22: 3 WebSocket connections × 3,000 instruments; quote mode carries volume, average traded price (VWAP) and OHLC; full mode adds OI; historical candles 3 req/s; quote endpoint 1 req/s. Kite doesn't document the maximum days per historical request; requests here stay within 5 days (≤15-minute candles), 30 days (30/60-minute) and 90 days (daily).

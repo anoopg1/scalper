@@ -522,8 +522,8 @@ def test_live_mode_end_to_end_with_fake_kite(live_env):
     with client as c:
         s = c.get("/api/status").json()
         assert s["mode"] == "LIVE"
-        assert s["reconcile"]["status"] == "ERROR"          # no session yet: cannot check the broker
-        assert "startup check" in s["trading"]["entry_block"]
+        assert s["reconcile"]["status"] == "PENDING"        # no session yet: waits for login
+        assert "log in to Kite first" in s["trading"]["entry_block"]
         login(c)                                             # login re-runs the startup check
         assert c.get("/api/reconcile").json()["status"] == "OK"
         c.post("/api/instruments/refresh")
@@ -614,3 +614,12 @@ def test_screener_api_and_saved_screens(env):
         assert c.put(f"/api/screens/{sid}", json={"name": "Movers", "config": {}}).status_code == 200
         assert c.delete(f"/api/screens/{sid}").status_code == 204
         assert not any(n in ("place_order", "modify_order", "cancel_order") for n, _ in fakes[0].calls)
+
+
+def test_live_kill_switch_without_login_is_refused(live_env):
+    client, _ = live_env
+    with client as c:
+        r = c.post("/api/kill")
+        assert r.status_code == 409 and "Not logged in" in r.json()["detail"]
+        s = c.get("/api/status").json()
+        assert s["trading"]["halt"] is None and s["trading"]["auto_blocked"] is None

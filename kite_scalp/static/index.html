@@ -65,6 +65,9 @@
   .banner { display: none; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); flex: none; }
   .banner.show { display: flex; }
   #login-banner { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
+  #login-banner.danger { background: var(--down); color: #fff; }
+  #login-banner.danger .muted { color: rgba(255,255,255,.85); }
+  #auto-banner { background: var(--down); color: #fff; font-weight: 600; }
   #err-banner { background: color-mix(in srgb, var(--down) 12%, var(--panel)); color: var(--down); white-space: pre-wrap; }
   #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
   .toast { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); box-shadow: var(--shadow);
@@ -363,8 +366,9 @@
 </header>
 
 <div class="banner" id="live-banner">LIVE — real orders are sent to the exchange</div>
+<div class="banner" id="auto-banner"></div>
 <div class="banner" id="login-banner">
-  <strong>Kite login needed</strong>
+  <strong id="login-title">Kite login needed</strong>
   <a class="btn primary" href="/login">Log in with Kite</a>
   <span class="muted">or paste a request_token</span>
   <span class="field" style="width:280px"><input id="req-token" placeholder="request_token"></span>
@@ -1721,6 +1725,15 @@ async function refreshStatus() {
   $("user").innerHTML = "";
   if (!s.login_needed) $("user").append(el("strong", {}, s.user_name || s.user_id), ` · until ${exp}`);
   $("login-banner").classList.toggle("show", s.login_needed && s.has_credentials);
+  // LIVE without a session: the app cannot see fills, protect positions or square off.
+  const liveBlind = s.login_needed && s.mode === "LIVE";
+  $("login-banner").classList.toggle("danger", liveBlind);
+  $("login-title").textContent = liveBlind
+    ? "LIVE but not logged in to Kite: fills, stop-losses and the 15:10 square-off are not being handled"
+    : "Kite login needed";
+  const ab = s.trading && s.trading.auto_blocked;
+  $("auto-banner").classList.toggle("show", !!ab);
+  $("auto-banner").textContent = ab || "";
 
   const a = s.api;
   const apiErr = a.last_error && a.last_error_at > (a.last_ok || "");

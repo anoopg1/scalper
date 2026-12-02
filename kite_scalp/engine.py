@@ -18,6 +18,10 @@ fills. Behaviour, including decisions approved on 2026-10-22:
   is never re-placed automatically; the trade is flagged UNPROTECTED.
 * While halted (kill switch / auto square-off) the engine places and modifies
   nothing on its own and refuses new entries.
+* A network error on place_order does not prove the order was refused: Kite may
+  have accepted it before the connection failed. The engine then looks the order
+  up by its tag and adopts it if found, so a "failed" request never leaves a real,
+  untracked order behind (which would get no stop-loss).
 
 Order updates arrive from the broker (WebSocket or simulator) and from a
 polling backup. Handling is idempotent: filled quantity never goes down and
@@ -28,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import sqlite3
 from collections import defaultdict
@@ -38,6 +43,7 @@ from decimal import Decimal
 from typing import Any
 
 from .broker import BrokerError, is_terminal
+from .kite_errors import ErrorKind
 from .journal import Journal, plain
 from .pricing import Side, exit_prices
 
@@ -49,6 +55,8 @@ TAG_LETTER = {ENTRY: "E", TARGET: "T", STOPLOSS: "S", EXIT: "X"}
 
 # Flags that stop the program from placing or changing any order for a trade.
 BLOCKING_FLAGS = frozenset({"OVER_CLOSED", "MISMATCH"})
+_TAG = re.compile(r"^ks(\d+)([ETS])$")
+_ROLE_BY_LETTER = {"E": "ENTRY", "T": "TARGET", "S": "STOPLOSS"}
 MAX_UNMATCHED = 500
 
 
@@ -86,6 +94,7 @@ class TradeEngine:
         self._unmatched: dict[str, dict[str, Any]] = {}  # updates that beat place_order's reply
         self._tasks: set[asyncio.Task[None]] = set()
         self.halted: str | None = None  # reason, while kill switch / square-off is in force
+        self.recover_wait_s = 1.5  # give Kite a moment before looking for a timed-out order
         broker.on_update = self.on_order_update
 
     # ================================================================ commands
@@ -107,6 +116,7 @@ class TradeEngine:
         self.journal.open_record(trade_id, ev["exchange"], ev["tradingsymbol"], ev["side"], self.broker.dry_run)
         async with self._locks[trade_id]:
             side = Side(ev["side"])
+            recovered = None
             try:
                 order_id = await self.broker.place_order(
                     exchange=ev["exchange"], tradingsymbol=ev["tradingsymbol"],
@@ -116,12 +126,13 @@ class TradeEngine:
                     tag=self._tag(trade_id, ENTRY),
                 )
             except BrokerError as exc:
-                self._set_trade(trade_id, status="REJECTED")
-                self.journal.record(trade_id, "ENTRY_REJECTED", order_id=None, message=str(exc))
-                self.journal.record(trade_id, "STATUS", status="REJECTED")
-                self.audit("ENTRY_FAILED", f"Entry not placed: {exc}", trade_id)
-                self.notify()
-                raise EngineError(f"Entry not placed: {exc}", 502) from exc
+                recovered = await self._recover_after_error(exc, self._tag(trade_id, ENTRY))
+                if recovered is None:
+                    self._fail_entry(trade_id, exc)
+                    raise EngineError(f"Entry not placed: {exc}", 502) from exc
+                order_id = str(recovered["order_id"])
+                self.audit("ENTRY_RECOVERED", f"Entry request failed ({exc}) but Kite had accepted it as "
+                           f"{order_id}; tracking it", trade_id, order_id, level=logging.WARNING)
             self._insert_order(order_id, trade_id, ENTRY, "BUY" if side is Side.LONG else "SELL",
                                "LIMIT", ev["quantity"], Decimal(str(ev["limit_price"])), None, ev)
             self.journal.record(trade_id, "PLACED", order_id=order_id, side=side.value, quantity=ev["quantity"],
@@ -130,8 +141,61 @@ class TradeEngine:
             self.audit("ENTRY_PLACED", f"{side.value} {ev['quantity']} {ev['tradingsymbol']} limit "
                        f"{ev['limit_price']}", trade_id, order_id)
         self._replay_unmatched(order_id)
+        if recovered is not None:
+            self.on_order_update(recovered)  # apply its current status/fills
         self.notify()
         return trade_id
+
+    def _fail_entry(self, trade_id: int, exc: BrokerError) -> None:
+        self._set_trade(trade_id, status="REJECTED")
+        self.journal.record(trade_id, "ENTRY_REJECTED", order_id=None, message=str(exc))
+        self.journal.record(trade_id, "STATUS", status="REJECTED")
+        self.audit("ENTRY_FAILED", f"Entry not placed: {exc}", trade_id)
+        self.notify()
+
+    async def _recover_after_error(self, exc: BrokerError, tag: str) -> dict[str, Any] | None:
+        """After a network error, find an order Kite accepted anyway (by tag). None if there is none."""
+        if exc.kind is not ErrorKind.NETWORK:
+            return None  # Kite answered with a definite refusal
+        await asyncio.sleep(self.recover_wait_s)
+        try:
+            book = await self.broker.orders()
+        except BrokerError as err:
+            self.audit("RECOVER_FAILED", f"Order request for {tag} timed out and the order book could not be "
+                       f"read ({err}). Check Kite for an order tagged {tag}.", level=logging.ERROR)
+            return None
+        known = {r[0] for r in self.conn.execute("SELECT order_id FROM orders")}
+        found = [o for o in book if o.get("tag") == tag and str(o["order_id"]) not in known]
+        return found[-1] if found else None
+
+    def untracked_tagged(self, book: list[dict[str, Any]]) -> list[tuple[int, str, dict[str, Any]]]:
+        """Orders carrying this app's entry/leg tags (ks<trade><E|T|S>) that it does not track."""
+        known = {r[0] for r in self.conn.execute("SELECT order_id FROM orders")}
+        out = []
+        for o in book:
+            m = _TAG.match(str(o.get("tag") or ""))
+            if m and str(o["order_id"]) not in known and self._trade(int(m.group(1))) is not None:
+                out.append((int(m.group(1)), _ROLE_BY_LETTER[m.group(2)], o))
+        return out
+
+    async def adopt_order(self, trade_id: int, role: str, order: dict[str, Any]) -> None:
+        """Start tracking an order this app placed but lost track of (e.g. a timed-out request)."""
+        async with self._locks[trade_id]:
+            if self._order(str(order["order_id"])) is not None:
+                return
+            t = self._trade(trade_id)
+            price = _dec(order.get("price")) or None
+            trigger = _dec(order.get("trigger_price")) or None
+            self._insert_order(str(order["order_id"]), trade_id, role, order["transaction_type"],
+                               order.get("order_type") or "LIMIT", int(order["quantity"]), price, trigger, t)
+            self.journal.record(trade_id, "PLACED" if role == ENTRY else "LEG_PLACED", order_id=order["order_id"],
+                                role=role, quantity=int(order["quantity"]), recovered=True,
+                                **({"side": t["side"], "limit_price": str(price)} if role == ENTRY else
+                                   {"price": str(price), "trigger": str(trigger) if trigger else None}))
+            self.audit("ORDER_RECOVERED", f"{role} order {order['order_id']} (tag {order.get('tag')}) was "
+                       "placed by this app but not tracked; now tracked", trade_id, str(order["order_id"]),
+                       level=logging.WARNING)
+        await self.handle_update(order)
 
     async def cancel_entry(self, trade_id: int) -> None:
         """Cancel the unfilled part of a trade's entry. Legs on the filled part stay."""
@@ -294,14 +358,20 @@ class TradeEngine:
         else:
             kwargs = {"order_type": "SL", "price": Decimal(t["sl_limit"]),
                       "trigger_price": Decimal(t["sl_trigger"])}
+        recovered = None
         try:
             order_id = await self.broker.place_order(
                 exchange=t["exchange"], tradingsymbol=t["tradingsymbol"],
                 instrument_token=t["instrument_token"], transaction_type=exit_side,
                 quantity=quantity, tag=self._tag(trade_id, role), **kwargs)
         except BrokerError as exc:
-            self._flag(trade_id, "UNPROTECTED", f"{role} leg not placed: {exc}")
-            return
+            recovered = await self._recover_after_error(exc, self._tag(trade_id, role))
+            if recovered is None:
+                self._flag(trade_id, "UNPROTECTED", f"{role} leg not placed: {exc}")
+                return
+            order_id = str(recovered["order_id"])
+            self.audit("LEG_RECOVERED", f"{role} request failed ({exc}) but Kite had accepted it as {order_id}",
+                       trade_id, order_id, level=logging.WARNING)
         self._insert_order(order_id, trade_id, role, exit_side, kwargs["order_type"], quantity,
                            kwargs["price"], kwargs.get("trigger_price"), t)
         self.journal.record(trade_id, "LEG_PLACED", order_id=order_id, role=role, quantity=quantity,
@@ -310,6 +380,8 @@ class TradeEngine:
                 else f"trigger {kwargs['trigger_price']} limit {kwargs['price']}")
         self.audit("LEG_PLACED", f"{role} {exit_side} {quantity} {what}", trade_id, order_id)
         self._replay_unmatched(order_id)
+        if recovered is not None:
+            self.on_order_update(recovered)
 
     async def _resize_leg(self, trade_id: int, leg: sqlite3.Row, quantity: int) -> None:
         try:

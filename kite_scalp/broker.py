@@ -53,6 +53,7 @@ class DryRunBroker:
     """
 
     dry_run = True
+    ready = True  # the simulator needs no Kite session
 
     def __init__(self, conn: sqlite3.Connection, now: Callable[[], datetime],
                  limiter: RateLimiter | None = None) -> None:
@@ -253,6 +254,11 @@ class LiveBroker:
     """
 
     dry_run = False
+
+    @property
+    def ready(self) -> bool:
+        """Kite can only be reached with a valid session (it expires at 06:00 IST daily)."""
+        return bool(self.gateway.has_token)
 
     def __init__(self, gateway: Any, now: Callable[[], datetime],
                  limiter: RateLimiter | None = None) -> None:

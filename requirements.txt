@@ -5,3 +5,5 @@ fastapi==0.158.1
 uvicorn[standard]==0.54.0
 python-dotenv==1.2.4
 requests==2.34.2
+# Windows has no system time-zone database; zoneinfo needs this for Asia/Kolkata.
+tzdata==2026.6

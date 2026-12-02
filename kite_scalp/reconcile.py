@@ -26,7 +26,7 @@ import logging
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -37,6 +37,8 @@ log = logging.getLogger(__name__)
 
 # A trade's legs are placed or resized a moment after its fill; don't alarm inside this window.
 GRACE_S = 3.0
+# Window in which a missing Kite session is reported as "protection not confirmed".
+MARKET_OPEN_CHECK, MARKET_CLOSE_CHECK = time(9, 0), time(15, 35)
 IST = ZoneInfo("Asia/Kolkata")
 
 
@@ -67,10 +69,17 @@ class Reconciler:
         self.protection: dict[str, Any] = {"ok": True, "checked_at": None, "issues": []}
         self._first_seen: dict[str, datetime] = {}
         self._journaled: set[str] = set()
+        self._last_link_error: str | None = None
 
     # ================================================================ reconciliation
 
     async def run(self) -> dict[str, Any]:
+        if not self.broker.ready:
+            # LIVE before login: nothing to compare yet. Entries stay blocked; login re-runs this.
+            self.report = {"status": "PENDING", "ran_at": None, "items": [], "updated_orders": 0,
+                           "acknowledged": False}
+            self.notify()
+            return self.report
         try:
             book = {o["order_id"]: o for o in await self.broker.orders()}
             ours = {r["order_id"]: r for r in self.conn.execute(
@@ -91,6 +100,17 @@ class Reconciler:
                 if (o.get("status"), int(o.get("filled_quantity") or 0)) != (row["status"], row["filled_quantity"]):
                     updated += 1
                     await self.engine.handle_update(o)
+            await self.engine.wait_idle()
+
+            # Orders this app placed (its tag) but lost track of, e.g. a request that timed out
+            # after Kite had accepted it. Track them so they get protection and appear here.
+            for trade_id, role, o in self.engine.untracked_tagged(list(book.values())):
+                await self.engine.adopt_order(trade_id, role, o)
+                items.append(_item("ORDER_RECOVERED", "warning",
+                                   f"{role.lower()} order {o['order_id']} ({o['transaction_type']} {o['quantity']} "
+                                   f"{o['tradingsymbol']}, {o.get('status')}) was placed by this app but not "
+                                   f"tracked; it is now tracked under trade #{trade_id}",
+                                   o["tradingsymbol"], trade_id, str(o["order_id"])))
             await self.engine.wait_idle()
             await self.link_manual_exits(list(book.values()))
 
@@ -161,7 +181,8 @@ class Reconciler:
     def entry_block(self) -> str | None:
         r = self.report
         if r["status"] == "PENDING":
-            return "startup check with the broker has not run yet"
+            return ("startup check with the broker has not run yet" if self.broker.ready
+                    else "log in to Kite first: the startup check with the broker runs after login")
         if r["status"] == "ERROR":
             return "startup check failed; re-run it from the Position Page"
         if not r["acknowledged"]:
@@ -227,10 +248,23 @@ class Reconciler:
 
     async def check_protection(self) -> dict[str, Any]:
         """Periodic check for the red banner. Issues must persist past GRACE_S to be shown."""
+        if not self.broker.ready:
+            # LIVE without a Kite session: positions cannot be read, so protection cannot be
+            # confirmed. MIS positions only exist on market days, so say so only then.
+            now = self.now()
+            in_session = now.weekday() < 5 and MARKET_OPEN_CHECK <= now.time() <= MARKET_CLOSE_CHECK
+            self.protection = {"ok": not in_session, "checked_at": now.isoformat(), "issues": [] if not in_session else [
+                {"kind": "UNPROTECTED", "severity": "error", "symbol": None, "trade_id": None, "order_id": None,
+                 "message": "not logged in to Kite: open positions and their stop-losses cannot be checked. Log in."}]}
+            return self.protection
         try:
             await self.link_manual_exits()
-        except Exception:  # noqa: BLE001 - never let this stop the protection check
-            log.exception("manual exit linking failed")
+            self._last_link_error = None
+        except Exception as exc:  # noqa: BLE001 - never let this stop the protection check
+            msg = f"{type(exc).__name__}: {exc}"
+            if msg != self._last_link_error:  # log once per distinct failure, not every 3 s
+                log.warning("manual exit linking failed: %s", msg)
+                self._last_link_error = msg
         try:
             positions = await self.broker.positions()
         except Exception as exc:  # noqa: BLE001 - if we cannot look, we cannot confirm protection

@@ -41,7 +41,7 @@ from .kite_errors import ErrorKind, KiteCallError
 from .prices import PriceHub
 from .reconcile import Reconciler
 from .session import SessionStore
-from .squareoff import SquareOff, SquareOffBusy
+from .squareoff import SquareOff, SquareOffBusy, SquareOffUnavailable
 from .ticker import TickerService, _default_factory, _reactor_call
 
 log = logging.getLogger(__name__)
@@ -401,6 +401,7 @@ class AppState:
                 "halt": self.squareoff.halt_info(),
                 "squareoff_time": self.settings.auto_squareoff_time.strftime("%H:%M"),
                 "running": self.squareoff.running_id,
+                "auto_blocked": self.squareoff.auto_blocked(),
             },
         }
 
@@ -420,8 +421,9 @@ def create_app(
         """Backup for dropped order updates."""
         while True:
             await asyncio.sleep(ORDER_POLL_INTERVAL_S)
-            with contextlib.suppress(Exception):
-                await state.engine.poll()
+            if state.broker.ready:  # LIVE without a Kite session: nothing to poll
+                with contextlib.suppress(Exception):
+                    await state.engine.poll()
             with contextlib.suppress(Exception):
                 await state.reconciler.check_protection()
 
@@ -717,7 +719,7 @@ def create_app(
         state = st(request)
         try:
             run_id = await state.squareoff.run("KILL")
-        except SquareOffBusy as exc:
+        except (SquareOffBusy, SquareOffUnavailable) as exc:
             raise HTTPException(409, str(exc)) from exc
         return state.squareoff.runs(1)[0] | {"id": run_id}
 

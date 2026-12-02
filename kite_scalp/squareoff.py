@@ -35,10 +35,17 @@ log = logging.getLogger(__name__)
 MARKET_CLOSE = time(15, 30)
 HALT_KEY = "halt"
 AUTO_DONE_KEY = "auto_squareoff_date"
+AUTO_BLOCKED_KEY = "auto_squareoff_blocked_date"
+NOT_LOGGED_IN = ("not logged in to Kite. Nothing can be cancelled or exited until you log in; "
+                 "it runs as soon as you do (until 15:30).")
 
 
 class SquareOffBusy(Exception):
     pass
+
+
+class SquareOffUnavailable(Exception):
+    """The broker cannot be reached (e.g. no Kite session), so a run would only fail."""
 
 
 class SquareOff:
@@ -109,9 +116,28 @@ class SquareOff:
         row = self.conn.execute("SELECT value FROM app_state WHERE key = ?", (AUTO_DONE_KEY,)).fetchone()
         return not (row and row[0] == now.date().isoformat())
 
+    def auto_blocked(self) -> str | None:
+        """Today's auto square-off is due but cannot run (no Kite session)."""
+        row = self.conn.execute("SELECT value FROM app_state WHERE key = ?", (AUTO_BLOCKED_KEY,)).fetchone()
+        if row and row[0] == self.now().date().isoformat() and self.auto_due():
+            return f"Auto square-off at {self.squareoff_time:%H:%M} could not run: {NOT_LOGGED_IN}"
+        return None
+
     async def tick(self) -> int | None:
         """Called periodically; runs the auto square-off once per day inside its window."""
         if not self.auto_due() or self._lock.locked():
+            return None
+        if not self.broker.ready:
+            # Waiting for a login instead of recording a failed run every few seconds.
+            today = self.now().date().isoformat()
+            row = self.conn.execute("SELECT value FROM app_state WHERE key = ?", (AUTO_BLOCKED_KEY,)).fetchone()
+            if not (row and row[0] == today):
+                self.conn.execute("INSERT OR REPLACE INTO app_state(key, value) VALUES (?, ?)",
+                                  (AUTO_BLOCKED_KEY, today))
+                self._set_halt("AUTO", f"auto square-off at {self.now():%H:%M} (waiting for Kite login)")
+                self.engine.audit("AUTO_BLOCKED", f"Auto square-off could not run: {NOT_LOGGED_IN}",
+                                  level=logging.ERROR)
+                self.notify()
             return None
         run_id = await self.run("AUTO")
         status = self.conn.execute("SELECT status FROM squareoff_runs WHERE id = ?", (run_id,)).fetchone()[0]
@@ -125,6 +151,9 @@ class SquareOff:
     async def run(self, kind: str) -> int:
         if self._lock.locked():
             raise SquareOffBusy("a square-off is already running")
+        if not self.broker.ready:
+            raise SquareOffUnavailable("Not logged in to Kite: nothing can be cancelled or exited. "
+                                       "Log in and try again (or use Kite web/app).")
         async with self._lock:
             self._kind = kind
             label = "Kill switch" if kind == "KILL" else "Auto square-off"
@@ -208,20 +237,30 @@ class SquareOff:
                                + (f" (trade #{trade_id})" if trade_id else " (position not opened by this app)"),
                      "status": "sending"}
                 actions.append(a)
+                tag = self.engine._tag(trade_id, "EXIT")
+                oid = None
                 try:
                     oid = await self.broker.place_order(
                         exchange=p["exchange"], tradingsymbol=p["tradingsymbol"],
                         instrument_token=p.get("instrument_token"), transaction_type=txn,
                         quantity=abs(qty), order_type="MARKET", market_protection=MARKET_PROTECTION,
-                        tag=self.engine._tag(trade_id, "EXIT"))
-                    a["order_id"] = oid
+                        tag=tag)
                     a["status"] = "exit sent"
+                except BrokerError as exc:
+                    # A timed-out request may still have reached Kite: never place the exit twice.
+                    found = await self.engine._recover_after_error(exc, tag)
+                    if found is not None and found.get("tradingsymbol") == p["tradingsymbol"]:
+                        oid = str(found["order_id"])
+                        a["status"] = "exit sent"
+                        a["detail"] += " — request timed out but Kite had accepted it (not re-sent)"
+                    else:
+                        a["status"] = f"exit failed: {exc}"
+                if oid is not None:
+                    a["order_id"] = oid
                     exit_ids.append(oid)
                     self.engine.record_exit(oid, trade_id, txn, abs(qty), {
                         "instrument_token": p.get("instrument_token"), "exchange": p["exchange"],
                         "tradingsymbol": p["tradingsymbol"]}, reason=self._kind)
-                except BrokerError as exc:
-                    a["status"] = f"exit failed: {exc}"
                 self.engine.audit("SQ_EXIT", f"{a['detail']}: {a['status']}", trade_id, a["order_id"],
                                   level=logging.INFO if a["order_id"] else logging.ERROR)
                 self._save(run_id, actions, "RUNNING")
