@@ -224,3 +224,9 @@ NIFTY50_CSV = (
     "Reliance Industries Ltd.,Oil Gas & Consumable Fuels,RELIANCE,EQ,INE002A01018\n"
     "Missing Co.,Services,NOTINKITE,EQ,INE000000000\n"
 )
+
+
+def local_client(app, **kw):
+    """A TestClient that talks to the app the way its own page does (local host + app header)."""
+    from fastapi.testclient import TestClient
+    return TestClient(app, base_url="http://127.0.0.1:8000", headers={"X-Kite-Scalp": "1"}, **kw)

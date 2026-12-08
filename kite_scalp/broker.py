@@ -279,6 +279,10 @@ class LiveBroker:
             raise BrokerError(f"order_type {order_type!r} not supported")
         if order_type == "MARKET" and market_protection is None:
             raise BrokerError("market orders must carry market_protection")
+        if order_type in ("LIMIT", "SL") and price is None or order_type == "SL" and trigger_price is None:
+            raise BrokerError("LIMIT needs price; SL needs price and trigger_price")
+        if quantity <= 0:
+            raise BrokerError("quantity must be > 0")
         params: dict[str, Any] = {
             "variety": VARIETY, "exchange": exchange, "tradingsymbol": tradingsymbol,
             "transaction_type": transaction_type, "quantity": int(quantity), "product": PRODUCT,

@@ -29,11 +29,14 @@ from . import __version__
 from . import constituents as cons
 from . import instruments as inst
 from . import journal as jr
+from . import maintenance
 from . import screener as scr
+from . import security
+from . import settings_store
 from . import events as evs
 from . import watchlists as wl
 from .broker import BrokerError, DryRunBroker, LiveBroker
-from .config import Settings
+from .config import PROJECT_ROOT, Settings
 from .db import open_db, schema_version
 from .engine import EngineError, TradeEngine
 from .kite_client import KiteGateway
@@ -42,6 +45,7 @@ from .prices import PriceHub
 from .reconcile import Reconciler
 from .session import SessionStore
 from .squareoff import SquareOff, SquareOffBusy, SquareOffUnavailable
+from .system import SuspendMonitor
 from .ticker import TickerService, _default_factory, _reactor_call
 
 log = logging.getLogger(__name__)
@@ -119,6 +123,8 @@ class AppState:
                                    notify=self.notify_trades)
         self.reconciler = Reconciler(self.db, self.broker, self.engine, now, notify=self.notify_trades)
         self.journal = self.engine.journal
+        self.system_info: dict[str, Any] = {}
+        self.last_suspend: dict[str, Any] | None = None
         self.candles = scr.CandleCache(self.db, self.gateway.historical, now,
                                        logged_in=lambda: not self.login_needed)
         self._placing: set[int] = set()
@@ -190,6 +196,18 @@ class AppState:
         if done:
             self.notify_trades()
         return done
+
+    def record_suspend(self, start: float, end: float) -> None:
+        tz = self.settings.timezone
+        a, b = datetime.fromtimestamp(start, tz), datetime.fromtimestamp(end, tz)
+        open_t, close_t = datetime.strptime("09:15", "%H:%M").time(), datetime.strptime("15:30", "%H:%M").time()
+        in_market = a.weekday() < 5 and a.time() < close_t and b.time() > open_t
+        self.last_suspend = {"from": a.isoformat(), "to": b.isoformat(),
+                             "minutes": round((end - start) / 60), "market_hours": in_market}
+        self.engine.audit("SUSPENDED", f"The computer was asleep {a:%H:%M}-{b:%H:%M} ({self.last_suspend['minutes']} min)"
+                          + ("; fills and stop-losses were not tracked meanwhile. Checked again on wake." if in_market else ""),
+                          level=logging.ERROR if in_market else logging.WARNING)
+        self.notify_trades()
 
     def entry_block(self) -> str | None:
         """Why new entries are refused right now (startup check, kill switch, square-off time)."""
@@ -396,6 +414,7 @@ class AppState:
             "reconcile": {k: self.reconciler.report[k] for k in ("status", "ran_at", "acknowledged")}
             | {"findings": len(self.reconciler.report["items"])},
             "protection": self.reconciler.protection,
+            "system": {**self.system_info, "last_suspend": self.last_suspend},
             "trading": {
                 "entry_block": self.entry_block(),
                 "halt": self.squareoff.halt_info(),
@@ -414,7 +433,11 @@ def create_app(
     call_in_reactor: Callable[..., None] = _reactor_call,
     csv_fetcher: Callable[[str], str] = cons.fetch_csv,
     background_tasks: bool = True,
+    system_info: dict[str, Any] | None = None,
+    on_restart: Callable[[], None] | None = None,
+    env_path: Path | None = None,
 ) -> FastAPI:
+    env_path = env_path or PROJECT_ROOT / ".env"
     now = now or (lambda: datetime.now(settings.timezone))
 
     async def order_poll_loop(state: AppState) -> None:
@@ -436,6 +459,34 @@ def create_app(
                 log.exception("auto square-off check failed")
             await asyncio.sleep(SQUAREOFF_CHECK_S)
 
+    async def maintenance_loop(state: AppState) -> None:
+        """Backups, permissions and pruning: at startup, then once a day."""
+        last = None
+        while True:
+            today = state.now().date()
+            if today != last:
+                try:
+                    maintenance.daily(state.db, settings.db_path, PROJECT_ROOT, state.now())
+                    last = today
+                except Exception:  # noqa: BLE001 - housekeeping must never stop trading
+                    log.exception("daily maintenance failed")
+            await asyncio.sleep(600)
+
+    async def suspend_loop(state: AppState) -> None:
+        """Notice that the computer slept with the app open, and catch up at once on wake."""
+        monitor = SuspendMonitor()
+        while True:
+            await asyncio.sleep(monitor.interval_s)
+            frozen = monitor.tick()
+            if frozen is None:
+                continue
+            state.record_suspend(*frozen)
+            with contextlib.suppress(Exception):
+                if state.broker.ready:
+                    await state.engine.poll()
+                await state.reconciler.check_protection()
+                await state.squareoff.tick()
+
     async def charges_loop(state: AppState) -> None:
         while True:
             await asyncio.sleep(CHARGES_INTERVAL_S)
@@ -454,6 +505,7 @@ def create_app(
     async def lifespan(app: FastAPI):
         state = AppState(settings, now, kite_factory, ticker_factory, call_in_reactor,
                          csv_fetcher, background_tasks)
+        state.system_info = system_info or {}
         app.state.s = state
         log.info(
             "started v%s mode=%s protection=%s db=%s login_needed=%s",
@@ -466,6 +518,8 @@ def create_app(
                  asyncio.create_task(order_poll_loop(state)),
                  asyncio.create_task(squareoff_loop(state)),
                  asyncio.create_task(charges_loop(state)),
+                 asyncio.create_task(suspend_loop(state)),
+                 asyncio.create_task(maintenance_loop(state)),
                  asyncio.create_task(state.candles.work(state.is_fno))] if background_tasks else []
         try:
             yield
@@ -479,6 +533,16 @@ def create_app(
             state.db.close()
 
     app = FastAPI(title="kite-scalp", version=__version__, lifespan=lifespan)
+    hosts = security.allowed_hosts(settings.host)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
+        problem = security.check(request.method, {k.lower(): v for k, v in request.headers.items()}, hosts)
+        if problem:
+            log.warning("refused %s %s: %s (origin=%s host=%s)", request.method, request.url.path, problem,
+                        request.headers.get("origin"), request.headers.get("host"))
+            return JSONResponse({"detail": f"Refused: {problem}"}, status_code=403)
+        return await call_next(request)
 
     def st(request: Request) -> AppState:
         return request.app.state.s
@@ -502,6 +566,10 @@ def create_app(
     @app.exception_handler(scr.ScreenerError)
     async def screener_error(request: Request, exc: scr.ScreenerError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(settings_store.SettingsError)
+    async def settings_error(request: Request, exc: settings_store.SettingsError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
 
     @app.exception_handler(EngineError)
     async def engine_error(request: Request, exc: EngineError) -> JSONResponse:
@@ -529,6 +597,11 @@ def create_app(
     async def ws(websocket: WebSocket) -> None:
         """Pushes {"type": "prices", "data": {token: {ltp, close, change, ts}}}."""
         state: AppState = websocket.app.state.s
+        problem = security.check("GET", {k.lower(): v for k, v in websocket.headers.items()}, hosts)
+        if problem:
+            log.warning("refused WebSocket: %s (origin=%s)", problem, websocket.headers.get("origin"))
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         await state.prices.add_client(websocket)
         try:
@@ -840,6 +913,36 @@ def create_app(
     @app.delete("/api/screens/{screen_id}", status_code=204)
     async def remove_screen(request: Request, screen_id: int) -> None:
         scr.delete_screen(st(request).db, screen_id)
+
+    # ------------------------------------------------------------ Settings
+
+    @app.get("/api/settings")
+    async def get_settings(request: Request) -> dict[str, Any]:
+        return {"values": settings_store.read(env_path), "restart_supported": on_restart is not None,
+                "running": {"mode": "LIVE" if settings.live else "DRY_RUN",
+                            "auto_squareoff_time": settings.auto_squareoff_time.strftime("%H:%M"),
+                            "port": settings.port},
+                "go_live_phrase": settings_store.GO_LIVE_PHRASE, "version": __version__}
+
+    @app.put("/api/settings")
+    async def put_settings(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        result = settings_store.update(env_path, body.get("values") or {}, body.get("confirm"))
+        if result["changed"]:
+            st(request).engine.audit("SETTINGS", f"Settings changed: {', '.join(result['changed'])} "
+                                     "(take effect after restart)")
+        return {**result, "restart_needed": bool(result["changed"])}
+
+    @app.post("/api/restart")
+    async def restart(request: Request) -> dict[str, Any]:
+        state = st(request)
+        if on_restart is None:
+            raise HTTPException(409, "Started without the launcher: stop the app (Ctrl+C) and start it again.")
+        if state.squareoff.running_id is not None:
+            raise HTTPException(409, "A square-off is running; restart when it has finished.")
+        state.engine.audit("RESTART", "Restart requested from the Settings page")
+        asyncio.get_running_loop().call_later(0.5, on_restart)
+        return {"restarting": True}
 
     @app.get("/api/audit")
     async def audit(request: Request, limit: int = 100) -> list[dict[str, Any]]:

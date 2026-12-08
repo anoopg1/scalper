@@ -10,7 +10,7 @@ from kiteconnect import exceptions as kex
 from kite_scalp.app import create_app
 from kite_scalp.config import load_settings
 from kite_scalp.db import MIGRATIONS
-from tests.fakes import NIFTY50_CSV, FakeKite, FakeTicker, direct_call
+from tests.fakes import NIFTY50_CSV, FakeKite, FakeTicker, direct_call, local_client
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -62,7 +62,7 @@ def env(tmp_path):
         app = create_app(settings, now=clock, kite_factory=factory, ticker_factory=FakeTicker,
                          call_in_reactor=direct_call, csv_fetcher=fake_fetch,
                          background_tasks=False)
-        return TestClient(app, follow_redirects=False)
+        return local_client(app, follow_redirects=False)
 
     return settings, clock, fakes, client
 
@@ -99,7 +99,7 @@ def test_login_needs_credentials(tmp_path):
     settings = load_settings(env_file=tmp_path / "none", environ={"DB_PATH": str(tmp_path / "x")})
     app = create_app(settings, kite_factory=FakeKite, ticker_factory=FakeTicker,
                      call_in_reactor=direct_call, csv_fetcher=fake_fetch, background_tasks=False)
-    with TestClient(app) as c:
+    with local_client(app) as c:
         assert c.get("/login").status_code == 400
         assert c.get("/api/status").json()["has_credentials"] is False
 
@@ -298,7 +298,7 @@ def test_browser_websocket_gets_snapshot_and_ticks(env):
         state = c.app.state.s
         state.prices.update_from_ticks([{"instrument_token": 408065, "last_price": 1500.0,
                                          "ohlc": {"close": 1485.0}}])
-        with c.websocket_connect("/ws") as ws:
+        with c.websocket_connect("ws://127.0.0.1:8000/ws") as ws:
             snap = ws.receive_json()
             assert snap["type"] == "prices"
             assert snap["data"]["408065"]["ltp"] == 1500.0
@@ -514,7 +514,7 @@ def live_env(tmp_path):
 
     app = create_app(settings, now=Clock(), kite_factory=factory, ticker_factory=FakeTicker,
                      call_in_reactor=direct_call, csv_fetcher=fake_fetch, background_tasks=False)
-    return TestClient(app, follow_redirects=False), fakes
+    return local_client(app, follow_redirects=False), fakes
 
 
 def test_live_mode_end_to_end_with_fake_kite(live_env):

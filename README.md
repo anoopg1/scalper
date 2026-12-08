@@ -3,37 +3,49 @@
 Manual intraday scalping UI for NSE equities and index F&O on Zerodha Kite Connect.
 Entries happen only when you click Buy/Sell. All orders are MIS. Fixed 5x leverage.
 
-**Status: Phase 1 complete.** Watchlist, Event and Position pages, trade engine, kill switch,
-auto square-off, startup reconciliation and the protection banner. DRY_RUN (simulated) is the
-default. Live order code exists but runs only when you set `DRY_RUN=false`; see **Going live**. Orders are simulated; the app refuses to start with `DRY_RUN=false` until
-live mode is approved (Stage 7).
+**Version 1.0.0.** Simulated (DRY RUN) by default. LIVE sends real orders and is switched on from
+the Settings page with a typed confirmation. The day-to-day manual is
+[docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
-## Setup
+## Quick start
 
-Requires Python 3.12.
+1. Install **Python 3.12** from [python.org](https://www.python.org/downloads/) (on Mac, `uv` also works).
+2. Start the app:
+   - **Mac:** double-click **`Start kite-scalp.command`** (the first time: right-click → Open).
+   - **Windows:** double-click **`Start kite-scalp.bat`**.
 
-Linux / macOS:
+   The first run creates the Python environment, installs everything and creates `.env` in
+   DRY RUN. The browser opens at http://127.0.0.1:8000.
+3. On the **Settings** tab, enter your Kite API key and secret. In the Kite developer console,
+   set the app's redirect URL to the one shown there. Then click **Restart now to apply**.
+4. Click **Log in with Kite**. You need to do this every trading morning: Kite tokens expire at
+   06:00 IST.
+
+Keep the launcher window open while trading; closing it stops the app.
+
+### Manual setup (developers)
+
 ```sh
 python3.12 -m venv .venv
-.venv/bin/pip install -r requirements-dev.txt
-cp .env.example .env        # then fill in API_KEY / API_SECRET
+.venv/bin/pip install -r requirements-dev.txt     # Windows: .venv\Scripts\pip ...
+cp .env.example .env
+.venv/bin/python -m kite_scalp                     # Windows: .venv\Scripts\python -m kite_scalp
 ```
+Without the launcher, the Settings page can't restart the app: stop it with Ctrl+C and start it again.
 
-Windows (PowerShell):
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\pip install -r requirements-dev.txt
-copy .env.example .env
-```
+## Safety while running
 
-(`uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt` also works.)
-
-## Run
-
-```sh
-.venv/bin/python -m kite_scalp          # Windows: .venv\Scripts\python -m kite_scalp
-```
-Open http://127.0.0.1:8000. The top banner shows **DRY RUN** (blue) or **LIVE** (red).
+- **Keep awake:** while the app runs, the computer doesn't idle-sleep (`caffeinate` on Mac,
+  `SetThreadExecutionState` on Windows). A sleeping computer can't track fills or stop-losses.
+  A closed MacBook lid still sleeps unless an external display is attached. If the computer
+  slept during market hours anyway, a red banner says when, and everything is re-checked on wake.
+- **One copy only:** a second copy using the same `data/` folder refuses to start, because two
+  copies would both manage the same orders.
+- **Local only:** the app accepts requests only from this computer and from its own page.
+  Another website open in your browser can't press Buy or the kill switch.
+- **Backups:** `data/backups/` gets one database copy a day; the newest 14 are kept.
+- **Private files:** `.env` (API secret) and the database (today's Kite token) are readable
+  only by your user account.
 
 ## Daily login
 
@@ -127,9 +139,9 @@ Options are disabled in Phase 1 (NSE stocks and NFO futures only).
 
 ## Going live
 
-Live mode sends real orders through Kite. It runs only when you set `DRY_RUN=false` in `.env`
-yourself; the app never changes that setting. When live, a red **LIVE** banner spans the top of
-the page.
+Live mode sends real orders through Kite. Switch it on in **Settings** (type `GO LIVE` to
+confirm), or set `DRY_RUN=false` in `.env`. The app never switches to LIVE on its own. When live,
+a red **LIVE** banner spans the top of the page.
 
 What changes in live mode:
 - Orders are placed, modified and cancelled through Kite: MIS, variety regular, validity DAY,
@@ -141,7 +153,7 @@ What changes in live mode:
 - **Sim fill** is disabled. DRY_RUN trades are kept separately and don't appear in live mode.
 
 **First live session, with 1 share of a liquid stock:**
-1. Set `DRY_RUN=false`, restart, log in. Confirm the LIVE banner and that the startup check is
+1. Switch to LIVE in Settings, restart, log in. Confirm the LIVE banner and that the startup check is
    consistent.
 2. Place a 1-share long. Confirm in Kite web that the entry is MIS LIMIT with tag `ks…E`.
 3. When it fills, confirm that both the target (LIMIT) and the stop-loss (SL) appear in Kite.
@@ -182,6 +194,8 @@ Candles are cached in SQLite. Instruments that already pass the live filters are
 - **Journal tab:** filter by date range, instrument, side, exit type, tag and mode (DRY RUN / LIVE). It shows trade count, win rate, average win/loss, total net P&L and P&L by exit type. **Export CSV** downloads the filtered rows. Click a trade to see its timeline and edit notes and tags.
 
 ## Test
+Run `.venv/bin/ruff check kite_scalp` and `.venv/bin/coverage run -m pytest && .venv/bin/coverage report`
+for lint and coverage.
 
 ```sh
 .venv/bin/python -m pytest
@@ -201,6 +215,8 @@ functions that fail the test, so no test can reach a live order endpoint.
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Local only. |
 | `DB_PATH` | `data/kite_scalp.sqlite3` | |
 | `INDICES_CONFIG` | `config/indices.toml` | Indices and constituent sources. |
+| `KEEP_AWAKE` | `true` | Prevent idle sleep while the app runs. |
+| `OPEN_BROWSER` | `true` | Open the browser on start. |
 | `LOG_DIR`, `LOG_LEVEL` | `logs`, `INFO` | Daily rotating file, timestamps in IST. |
 
 ## Layout
@@ -226,6 +242,10 @@ kite_scalp/
   squareoff.py      kill switch and auto square-off
   reconcile.py      startup reconciliation, protection check, manual-exit linking
   journal.py        trade journal: append-only events, derived summaries, stats, CSV
+  security.py       local-only request guards (Host, Origin, X-Kite-Scalp header)
+  system.py         keep-awake, single-instance lock, sleep detection
+  maintenance.py    daily backups, file permissions, candle pruning
+  settings_store.py Settings page: validated .env editing
   screener.py       screener: config, universe, candle cache and budget, filters, sorting, saved screens
   indicators.py     EMA and RSI (Wilder)
 config/

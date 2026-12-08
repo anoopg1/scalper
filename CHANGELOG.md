@@ -2,6 +2,28 @@
 
 Decisions not specified in the original brief.
 
+## 1.0.0 — 2026-12-09
+
+The first finished release, for personal use on Mac and Windows.
+
+Fixes from the 2026-12-09 audit:
+- **Security (critical):** any website open in the browser could trigger the kill switch, log out, or Buy an Event row, by sending requests to http://127.0.0.1:8000. The server now accepts requests only addressed to this computer (blocks DNS rebinding) and only from its own page: if the browser sends an Origin it must be this server, and every state-changing request must carry the `X-Kite-Scalp` header, which other sites can't add. The browser WebSocket checks the same.
+- **Sleep:** on 2026-12-03 the Mac slept 09:24–12:22 with the app running, so nothing was tracked and the square-off ran 13 min late. While the app runs it now prevents idle sleep (`caffeinate` on Mac, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux; `KEEP_AWAKE`). A 5 s watchdog detects a suspension anyway (e.g. a closed lid). It logs it, re-polls orders, re-checks protection and the square-off at once, and shows a red banner if market hours were affected.
+- **Duplicate copies:** a second copy on the same `data/` folder now refuses to start (an OS file lock). Two copies would both manage the same orders. A busy port gives a clear message.
+- **Backups:** one SQLite online backup a day in `data/backups/`, keeping 14.
+- **Permissions:** `.env` and the database are set to owner-only (POSIX).
+- **Candle cache:** intraday candles are pruned after 10 days and daily candles after 200.
+- **Live broker:** a LIMIT/SL order without a price, or with a zero quantity, is now a clean `BrokerError` instead of a raw `TypeError`.
+- **Tab icon:** added; the browser no longer requests a missing favicon.
+
+Checks that found nothing further: ruff lint, mypy (50 reports reviewed, none a real bug), 91% branch coverage, and a headless-browser pass over every page with no JavaScript errors.
+
+Product:
+- **Launchers:** `Start kite-scalp.command` (Mac) and `Start kite-scalp.bat` (Windows). On first run they create the environment, install requirements (again whenever `requirements.txt` changes), create a DRY RUN `.env` and open the browser. They restart the app when the Settings page asks (exit code 3).
+- **Settings page:** API key and write-only secret, trading mode (LIVE needs a typed `GO LIVE`), auto square-off time, port, keep-awake and open-browser. Values are validated with the app's own parser before `.env` is rewritten; comments and unknown keys are kept, and line breaks can't inject settings.
+- **Docs:** `docs/USER_GUIDE.md` (daily use, banners, troubleshooting); README quick start.
+- Version 1.0.0.
+
 ## Audit fixes — 2026-12-03
 
 The logs (Oct 22 – Dec 3) showed the LIVE app often running for days without a Kite session (tokens expire at 06:00 IST). Fixes:

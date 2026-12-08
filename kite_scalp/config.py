@@ -33,6 +33,8 @@ class Settings:
     indices_config: Path
     log_dir: Path
     log_level: str
+    keep_awake: bool = True
+    open_browser: bool = True
 
     @property
     def has_credentials(self) -> bool:
@@ -116,4 +118,6 @@ def load_settings(env_file: Path | None = None, environ: dict[str, str] | None =
         indices_config=_resolve(get("INDICES_CONFIG", "config/indices.toml")),
         log_dir=_resolve(get("LOG_DIR", "logs")),
         log_level=get("LOG_LEVEL", "INFO").upper(),
+        keep_awake=_parse_bool(get("KEEP_AWAKE", "true"), "KEEP_AWAKE"),
+        open_browser=_parse_bool(get("OPEN_BROWSER", "true"), "OPEN_BROWSER"),
     )

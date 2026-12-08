@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kite-scalp</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M6 21l6-6 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f9fafb; --fg: #1a1f2b; --muted: #6b7280; --faint: #9ca3af;
@@ -67,7 +68,7 @@
   #login-banner { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
   #login-banner.danger { background: var(--down); color: #fff; }
   #login-banner.danger .muted { color: rgba(255,255,255,.85); }
-  #auto-banner { background: var(--down); color: #fff; font-weight: 600; }
+  #auto-banner, #suspend-banner { background: var(--down); color: #fff; font-weight: 600; }
   #err-banner { background: color-mix(in srgb, var(--down) 12%, var(--panel)); color: var(--down); white-space: pre-wrap; }
   #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
   .toast { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); box-shadow: var(--shadow);
@@ -351,6 +352,7 @@
     <a href="#positions" data-view="positions">Positions<span class="n" id="n-pos" hidden></span><span class="alert-dot" id="pos-alert" hidden title="Protection not confirmed"></span></a>
     <a href="#screener" data-view="screener">Screener</a>
     <a href="#journal" data-view="journal">Journal</a>
+    <a href="#settings" data-view="settings">Settings</a>
     <a href="#diagnostics" data-view="diagnostics">Diagnostics</a>
   </nav>
   <span class="spacer"></span>
@@ -367,6 +369,8 @@
 
 <div class="banner" id="live-banner">LIVE — real orders are sent to the exchange</div>
 <div class="banner" id="auto-banner"></div>
+<div class="banner" id="suspend-banner"><span id="suspend-text"></span><span class="spacer"></span>
+  <button class="btn" onclick="dismissSuspend()">Dismiss</button></div>
 <div class="banner" id="login-banner">
   <strong id="login-title">Kite login needed</strong>
   <a class="btn primary" href="/login">Log in with Kite</a>
@@ -475,6 +479,39 @@
       <div class="cards" id="jr-cards"></div>
       <div class="box" id="jr-bytype-box"><div class="box-head"><h2>P&amp;L by exit type</h2></div><div class="table-wrap" id="jr-bytype"></div></div>
       <div class="box"><div class="box-head"><h2>Trades</h2><span class="count" id="jr-count"></span></div><div class="table-wrap" id="jr-table"></div></div>
+    </div>
+  </div>
+
+  <!-- ======================================================== Settings -->
+  <div class="view" id="v-settings">
+    <div class="page" style="max-width:760px">
+      <div class="box"><div class="box-head"><h2>Trading mode</h2><span class="spacer"></span><span class="muted" id="set-running" style="font-size:12px"></span></div>
+        <div style="padding:12px 16px;display:grid;gap:10px">
+          <div class="seg" id="set-mode" style="max-width:360px"><button type="button" data-v="dry">DRY RUN (simulated)</button><button type="button" data-v="live">LIVE (real orders)</button></div>
+          <div id="set-live-confirm" hidden class="f"><label>Switching to LIVE sends real orders to the exchange. Type <strong id="set-phrase">GO LIVE</strong> to confirm.</label>
+            <span class="field" style="max-width:260px"><input id="set-confirm" autocomplete="off"></span></div>
+        </div></div>
+      <div class="box"><div class="box-head"><h2>Kite Connect</h2></div>
+        <div style="padding:12px 16px;display:grid;gap:12px">
+          <div class="f"><label>API key</label><span class="field"><input id="set-key" autocomplete="off" spellcheck="false"></span></div>
+          <div class="f"><label>API secret <span class="muted" id="set-secret-state"></span></label><span class="field"><input id="set-secret" type="password" autocomplete="new-password" placeholder="leave blank to keep the current secret"></span></div>
+          <div class="muted" style="font-size:12px">Redirect URL to register in the Kite developer console: <code id="set-redirect"></code></div>
+        </div></div>
+      <div class="box"><div class="box-head"><h2>App</h2></div>
+        <div style="padding:12px 16px;display:grid;gap:12px">
+          <div class="frow">
+            <div class="f"><label>Auto square-off time (IST)</label><span class="field"><input id="set-sq" type="time"></span></div>
+            <div class="f"><label>Port</label><span class="field"><input id="set-port" inputmode="numeric"></span></div>
+          </div>
+          <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="set-awake" style="margin-top:3px"><span>Keep the computer awake while the app runs <span class="muted">(recommended: a sleeping computer can't track stop-losses)</span></span></label>
+          <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="set-browser" style="margin-top:3px"><span>Open the browser when the app starts</span></label>
+        </div></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn primary" onclick="saveSettings()">Save settings</button>
+        <button class="btn" id="set-restart" hidden onclick="restartApp()">Restart now to apply</button>
+        <span class="muted" id="set-msg" style="font-size:13px"></span>
+      </div>
+      <p class="muted" style="font-size:12px;margin:0">Settings are stored in <code>.env</code> in the app folder and take effect after a restart. <span id="set-version"></span></p>
     </div>
   </div>
 
@@ -626,7 +663,9 @@ function showBanner(err) {
   if (err) b.textContent = `${err.kind}: ${err.message}` + (err.hint ? `\n${err.hint}` : "");
 }
 
-async function api(url, opts) {
+async function api(url, opts = {}) {
+  // Every request carries the app header; the server refuses state changes without it (CSRF guard).
+  opts = { ...opts, headers: { ...(opts.headers || {}), "X-Kite-Scalp": "1" } };
   const r = await fetch(url, opts);
   const body = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -646,6 +685,7 @@ function route() {
   const view = (location.hash || "#watchlist").slice(1);
   if (view === "journal" && typeof loadJournal === "function") loadJournal();
   if (view === "screener" && typeof initScreener === "function") initScreener();
+  if (view === "settings" && typeof loadSettings === "function") loadSettings();
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.view === view);
   for (const v of document.querySelectorAll(".view")) v.classList.toggle("active", v.id === "v-" + view);
 }
@@ -1302,6 +1342,8 @@ async function loadActivity() {
   if (!rows.length) $("activity").replaceChildren(el("div", { class: "muted", style: "display:block" }, "Nothing yet today."));
 }
 
+function dismissSuspend() { store.set("dismissedSuspend", $("suspend-banner").dataset.key); $("suspend-banner").classList.remove("show"); }
+
 // ------------------------------------------------------------ kill switch & square-off
 
 let entryBlock = null;
@@ -1663,6 +1705,52 @@ async function fetchCharges() {
   loadJournal();
 }
 
+// ------------------------------------------------------------ settings
+
+let setMeta = null, setMode = "dry";
+async function loadSettings() {
+  try { setMeta = await api("/api/settings"); } catch (e) { fail(e); return; }
+  const v = setMeta.values;
+  setMode = v.DRY_RUN ? "dry" : "live";
+  renderMode();
+  $("set-key").value = v.API_KEY; $("set-secret").value = "";
+  $("set-secret-state").textContent = v.API_SECRET_SET ? "(set)" : "(not set)";
+  $("set-sq").value = v.AUTO_SQUAREOFF_TIME; $("set-port").value = v.PORT;
+  $("set-awake").checked = v.KEEP_AWAKE; $("set-browser").checked = v.OPEN_BROWSER;
+  $("set-redirect").textContent = `http://127.0.0.1:${v.PORT}/login/callback`;
+  $("set-phrase").textContent = setMeta.go_live_phrase;
+  $("set-running").textContent = `running now: ${setMeta.running.mode.replace("_", " ")}, square-off ${setMeta.running.auto_squareoff_time}`;
+  $("set-version").textContent = `kite-scalp v${setMeta.version}`;
+  $("set-msg").textContent = ""; $("set-restart").hidden = true;
+}
+function renderMode() {
+  segSet("set-mode", setMode);
+  $("set-live-confirm").hidden = !(setMode === "live" && setMeta && setMeta.values.DRY_RUN);
+}
+$("set-mode").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; setMode = b.dataset.v; renderMode(); });
+
+async function saveSettings() {
+  const values = { API_KEY: $("set-key").value.trim(), AUTO_SQUAREOFF_TIME: $("set-sq").value, PORT: $("set-port").value.trim(),
+                   KEEP_AWAKE: $("set-awake").checked, OPEN_BROWSER: $("set-browser").checked, DRY_RUN: setMode === "dry" };
+  if ($("set-secret").value) values.API_SECRET = $("set-secret").value;
+  try {
+    const r = await send("PUT", "/api/settings", { values, confirm: $("set-confirm").value });
+    $("set-confirm").value = ""; $("set-secret").value = "";
+    if (!r.changed.length) { $("set-msg").textContent = "No changes."; return; }
+    $("set-msg").textContent = `Saved: ${r.changed.join(", ")}. ` + (setMeta.restart_supported ? "Restart to apply." : "Stop the app (Ctrl+C) and start it again to apply.");
+    $("set-restart").hidden = !setMeta.restart_supported;
+    toast("Settings saved");
+  } catch (e) { $("set-msg").textContent = e.message; $("set-msg").className = "note-err"; return; }
+  $("set-msg").className = "muted";
+}
+
+async function restartApp() {
+  try { await send("POST", "/api/restart"); } catch (e) { fail(e); return; }
+  $("set-msg").textContent = "Restarting…";
+  const port = $("set-port").value.trim() || location.port;
+  setTimeout(() => { location.href = `http://127.0.0.1:${port}/#settings`; }, 4000);
+}
+
 // ------------------------------------------------------------ diagnostics
 
 async function show(url, outId) {
@@ -1731,6 +1819,16 @@ async function refreshStatus() {
   $("login-title").textContent = liveBlind
     ? "LIVE but not logged in to Kite: fills, stop-losses and the 15:10 square-off are not being handled"
     : "Kite login needed";
+  const sus = s.system && s.system.last_suspend;
+  const susKey = sus ? sus.from : null;
+  const showSus = !!(sus && sus.market_hours && store.get("dismissedSuspend", null) !== susKey);
+  $("suspend-banner").classList.toggle("show", showSus);
+  if (showSus) {
+    const t = iso => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+    $("suspend-text").textContent = `The computer was asleep ${t(sus.from)}–${t(sus.to)} (${sus.minutes} min) during market hours: ` +
+      `fills and stop-losses were not tracked meanwhile. Everything was re-checked on wake; review Positions.`;
+  }
+  $("suspend-banner").dataset.key = susKey || "";
   const ab = s.trading && s.trading.auto_blocked;
   $("auto-banner").classList.toggle("show", !!ab);
   $("auto-banner").textContent = ab || "";
@@ -1767,6 +1865,7 @@ async function refreshStatus() {
     ["Order API", a.reachable === null ? "not checked" : a.reachable ? "reachable" : "unreachable"],
     ["Last API error", a.last_error ? `${a.last_error.kind}: ${a.last_error.message}` : "—"],
     ["Ticker", w.connected ? `connected, ${w.subscribed} instruments` : "not connected"],
+    ["Keep awake", s.system && s.system.keep_awake ? `on (${s.system.keep_awake})` : "off: the app stops while the computer sleeps"],
     ["Instruments", `NSE ${c.NSE || 0}, NFO ${c.NFO || 0} (${s.instruments.fetched_on.NSE || "never"})`],
   ].flatMap(([k, v]) => [el("span", {}, k), el("span", {}, v)]));
 
