@@ -33,6 +33,13 @@ cp .env.example .env
 ```
 Without the launcher, the Settings page can't restart the app: stop it with Ctrl+C and start it again.
 
+## Static IP for orders
+
+Kite accepts orders only from your registered static IP. A 5G, mobile or changing connection
+can't provide one, so kite-scalp can send order requests through your own small server in
+Mumbai over an SSH tunnel it manages. Orders are refused unless a check confirms they leave
+from the registered IP. Setup takes about 15 minutes: [docs/ORDER_GATEWAY.md](docs/ORDER_GATEWAY.md).
+
 ## Safety while running
 
 - **Keep awake:** while the app runs, the computer doesn't idle-sleep (`caffeinate` on Mac,
@@ -223,6 +230,7 @@ functions that fail the test, so no test can reach a live order endpoint.
 | `INDICES_CONFIG` | `config/indices.toml` | Indices and constituent sources. |
 | `KEEP_AWAKE` | `true` | Prevent idle sleep while the app runs. |
 | `OPEN_BROWSER` | `true` | Open the browser on start. |
+| `ORDER_GATEWAY_HOST`, `_USER`, `_KEY`, `_SSH_PORT`, `_IP` | *(off)* | Order gateway server, SSH user/key/port, and the static IP registered with Kite (required). `ORDER_PROXY` uses an existing proxy instead. |
 | `CLOUD_DIR` | *(detect)* | Cloud-synced folder for trade history copies; `off` = this computer only. |
 | `LOG_DIR`, `LOG_LEVEL` | `logs`, `INFO` | Daily rotating file, timestamps in IST. |
 
@@ -253,6 +261,7 @@ kite_scalp/
   system.py         keep-awake, single-instance lock, sleep detection
   maintenance.py    file permissions, candle pruning
   cloudsync.py      trade history copies: local + cloud backups, readable CSV history
+  order_gateway.py  static-IP order gateway: managed SSH tunnel, egress-IP check
   settings_store.py Settings page: validated .env editing
   screener.py       screener: config, universe, candle cache and budget, filters, sorting, saved screens
   indicators.py     EMA and RSI (Wilder)

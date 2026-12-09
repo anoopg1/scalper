@@ -658,3 +658,26 @@ def test_no_cloud_folder_is_warned(tmp_path):
                      csv_fetcher=fake_fetch, background_tasks=False)
     with local_client(app) as c:
         assert "only on this computer" in c.get("/api/status").json()["history"]["problem"]
+
+
+def test_live_app_routes_orders_through_the_gateway(tmp_path, monkeypatch):
+    from kite_scalp import order_gateway as og
+    from kite_scalp.app import create_app
+    monkeypatch.setattr(og, "public_ip_via", lambda proxy: "13.200.10.20")
+    clients = []
+
+    def factory(**kw):
+        clients.append(FakeKite(**kw))
+        return clients[-1]
+    s = load_settings(env_file=tmp_path / "none", environ={
+        "DB_PATH": str(tmp_path / "t.db"), "API_KEY": "k1", "API_SECRET": "s1", "DRY_RUN": "false",
+        "ORDER_PROXY": "socks5h://127.0.0.1:1080", "ORDER_GATEWAY_IP": "13.200.10.20", "CLOUD_DIR": "off"})
+    app = create_app(s, now=Clock(), kite_factory=factory, ticker_factory=FakeTicker, call_in_reactor=direct_call,
+                     csv_fetcher=fake_fetch, background_tasks=False)
+    with local_client(app, follow_redirects=False) as c:
+        state = c.app.state.s
+        assert state.broker.kite is not state.gateway.client_for_orders()
+        assert c.get("/api/status").json()["order_gateway"]["ok"] is False      # not checked yet
+        r = c.post("/api/gateway/test").json()
+        assert r["ok"] and r["ip"] == "13.200.10.20"
+        assert c.get("/api/status").json()["order_gateway"]["expected_ip"] == "13.200.10.20"

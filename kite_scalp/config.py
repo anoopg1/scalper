@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from datetime import time
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import dotenv_values
@@ -36,6 +37,7 @@ class Settings:
     keep_awake: bool = True
     open_browser: bool = True
     cloud_dir: str = ""          # '' = auto-detect a synced cloud folder, 'off' = none
+    gateway: Any = None          # order_gateway.GatewayConfig
 
     @property
     def has_credentials(self) -> bool:
@@ -122,4 +124,29 @@ def load_settings(env_file: Path | None = None, environ: dict[str, str] | None =
         keep_awake=_parse_bool(get("KEEP_AWAKE", "true"), "KEEP_AWAKE"),
         open_browser=_parse_bool(get("OPEN_BROWSER", "true"), "OPEN_BROWSER"),
         cloud_dir=get("CLOUD_DIR", "").strip(),
+        gateway=_gateway(get),
     )
+
+
+def _gateway(get: Any) -> Any:
+    from .order_gateway import GatewayConfig
+
+    def port(name: str, default: str) -> int:
+        try:
+            n = int(get(name, default) or default)
+        except ValueError as exc:
+            raise ConfigError(f"{name} must be a number") from exc
+        if not 1 <= n <= 65535:
+            raise ConfigError(f"{name} must be between 1 and 65535")
+        return n
+
+    cfg = GatewayConfig(
+        host=get("ORDER_GATEWAY_HOST", "").strip(), user=get("ORDER_GATEWAY_USER", "ubuntu").strip() or "ubuntu",
+        key_path=get("ORDER_GATEWAY_KEY", "").strip(), ssh_port=port("ORDER_GATEWAY_SSH_PORT", "22"),
+        expected_ip=get("ORDER_GATEWAY_IP", "").strip(), local_port=port("ORDER_GATEWAY_LOCAL_PORT", "1080"),
+        proxy_url=get("ORDER_PROXY", "").strip())
+    if cfg.enabled and not cfg.expected_ip:
+        raise ConfigError("ORDER_GATEWAY_IP (the static IP registered with Kite) is required with an order gateway")
+    if cfg.host and any(c in cfg.host for c in " @;|&$`"):
+        raise ConfigError("ORDER_GATEWAY_HOST must be a plain host name or IP address")
+    return cfg

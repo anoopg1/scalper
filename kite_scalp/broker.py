@@ -18,7 +18,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from .kite_errors import ErrorKind, KiteCallError, classify
+from .kite_errors import HINTS, ErrorKind, KiteCallError, classify
 from .throttle import RateLimiter
 
 log = logging.getLogger(__name__)
@@ -32,6 +32,9 @@ ORDER_TYPES = frozenset({"LIMIT", "SL", "MARKET"})
 # Market orders always carry market protection. -1 = automatic, per exchange guidelines
 # (approved 2026-10-22). Market orders are used only by kill switch and auto square-off.
 MARKET_PROTECTION = -1
+
+
+HINTS_GATEWAY = HINTS[ErrorKind.GATEWAY]
 
 
 class BrokerError(Exception):
@@ -261,9 +264,12 @@ class LiveBroker:
         return bool(self.gateway.has_token)
 
     def __init__(self, gateway: Any, now: Callable[[], datetime],
-                 limiter: RateLimiter | None = None) -> None:
+                 limiter: RateLimiter | None = None, order_client: Any = None,
+                 order_gateway: Any = None) -> None:
         self.gateway = gateway
-        self.kite = gateway.client_for_orders()
+        # Order requests may use their own client routed through the static-IP gateway.
+        self.kite = order_client or gateway.client_for_orders()
+        self.order_gateway = order_gateway
         self.now = now
         self.limiter = limiter or RateLimiter(*ORDER_LIMIT)
         self.on_update: Callable[[dict[str, Any]], None] | None = None
@@ -360,6 +366,14 @@ class LiveBroker:
     async def _call(self, fn: Callable[..., Any], **params: Any) -> Any:
         if not self.gateway.has_token:
             raise BrokerError("Not logged in to Kite", ErrorKind.TOKEN, "Log in again.")
+        if self.order_gateway is not None:
+            try:
+                self.order_gateway.require()   # never send an order from an unconfirmed IP
+            except Exception as exc:
+                log.error("LIVE order not sent: %s", exc)
+                raise BrokerError(str(exc), ErrorKind.GATEWAY, HINTS_GATEWAY) from exc
+        if self.kite is not self.gateway.client_for_orders():
+            self.kite.set_access_token(self.gateway.client_for_orders().access_token)
         await self.limiter.acquire()
         try:
             return await asyncio.to_thread(fn, **params)

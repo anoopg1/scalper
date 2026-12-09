@@ -45,6 +45,7 @@ from .prices import PriceHub
 from .reconcile import Reconciler
 from .session import SessionStore
 from .squareoff import SquareOff, SquareOffBusy, SquareOffUnavailable
+from .order_gateway import OrderGateway
 from .system import SuspendMonitor
 from .ticker import TickerService, _default_factory, _reactor_call
 
@@ -116,8 +117,13 @@ class AppState:
             kite_factory=kite_factory, on_token_invalid=self._token_invalid,
         )
         self.prices = PriceHub()
+        self.order_gateway = OrderGateway(settings.gateway, now) if settings.gateway and settings.gateway.enabled \
+            else None
+        order_client = (kite_factory(api_key=settings.api_key, proxies=self.order_gateway.proxies)
+                        if self.order_gateway else None)
         self.broker: DryRunBroker | LiveBroker = (
-            DryRunBroker(self.db, now) if settings.dry_run else LiveBroker(self.gateway, now))
+            DryRunBroker(self.db, now) if settings.dry_run else
+            LiveBroker(self.gateway, now, order_client=order_client, order_gateway=self.order_gateway))
         self.engine = TradeEngine(self.db, self.broker, now, notify=self.notify_trades)
         self.squareoff = SquareOff(self.db, self.broker, self.engine, now, settings.auto_squareoff_time,
                                    notify=self.notify_trades)
@@ -444,6 +450,9 @@ class AppState:
             "protection": self.reconciler.protection,
             "system": {**self.system_info, "last_suspend": self.last_suspend},
             "history": cloudsync.status_dict(cloudsync.load_state(self.db), self.history_target, self.now()),
+            "order_gateway": {**self.order_gateway.state, "host": self.settings.gateway.host,
+                              "expected_ip": self.settings.gateway.expected_ip}
+            if self.order_gateway else {"enabled": False},
             "trading": {
                 "entry_block": self.entry_block(),
                 "halt": self.squareoff.halt_info(),
@@ -557,6 +566,7 @@ def create_app(
                  asyncio.create_task(suspend_loop(state)),
                  asyncio.create_task(maintenance_loop(state)),
                  asyncio.create_task(history_loop(state)),
+                 *([asyncio.create_task(state.order_gateway.run())] if state.order_gateway else []),
                  asyncio.create_task(state.candles.work(state.is_fno))] if background_tasks else []
         try:
             yield
@@ -566,6 +576,8 @@ def create_app(
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             state.ticker.stop()
+            if state.order_gateway:
+                state.order_gateway.stop()
             await state.engine.wait_idle()
             if background_tasks:
                 with contextlib.suppress(Exception):
@@ -983,6 +995,15 @@ def create_app(
         state.engine.audit("RESTART", "Restart requested from the Settings page")
         asyncio.get_running_loop().call_later(0.5, on_restart)
         return {"restarting": True}
+
+    @app.post("/api/gateway/test")
+    async def gateway_test(request: Request) -> dict[str, Any]:
+        """Check now that order requests would leave from the registered static IP."""
+        state = st(request)
+        if state.order_gateway is None:
+            raise HTTPException(409, "No order gateway is configured (Settings → Order gateway), "
+                                     "or it was saved but the app hasn't restarted yet.")
+        return await state.order_gateway.check()
 
     @app.post("/api/history/sync")
     async def history_sync(request: Request) -> dict[str, Any]:

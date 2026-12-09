@@ -86,3 +86,17 @@ def test_restart_without_launcher_explains(tmp_path, envfile):
     with local_client(make(tmp_path, envfile)) as c:
         r = c.post("/api/restart")
         assert r.status_code == 409 and "Ctrl+C" in r.json()["detail"]
+
+
+def test_gateway_settings(envfile, tmp_path):
+    key = tmp_path / "kg"
+    key.write_text("k")
+    with pytest.raises(ss.SettingsError, match="SSH key file not found"):
+        ss.update(envfile, {"ORDER_GATEWAY_HOST": "13.200.10.20", "ORDER_GATEWAY_IP": "13.200.10.20",
+                            "ORDER_GATEWAY_KEY": str(tmp_path / "missing")})
+    with pytest.raises(ss.SettingsError, match="ORDER_GATEWAY_IP"):
+        ss.update(envfile, {"ORDER_GATEWAY_HOST": "13.200.10.20"})
+    r = ss.update(envfile, {"ORDER_GATEWAY_HOST": "13.200.10.20", "ORDER_GATEWAY_IP": "13.200.10.20",
+                            "ORDER_GATEWAY_KEY": str(key)})
+    assert set(r["changed"]) == {"ORDER_GATEWAY_HOST", "ORDER_GATEWAY_IP", "ORDER_GATEWAY_KEY"}
+    assert ss.read(envfile)["ORDER_GATEWAY_HOST"] == "13.200.10.20"

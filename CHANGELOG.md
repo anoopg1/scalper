@@ -2,6 +2,21 @@
 
 Decisions not specified in the original brief.
 
+## 1.2.0 — 2026-12-09: order gateway for a static IP
+
+Kite accepts orders only from the registered static IP, and SEBI requires it to be the client's
+own. The user's connection is Airtel 5G/mobile: the IPv4 address is shared and the IPv6
+address changes. Approved: route orders through the user's own server.
+
+- **`order_gateway.py`:** the app starts and supervises `ssh -N -D 127.0.0.1:1080 user@server`, a local SOCKS5 proxy. SSH ships with macOS and Windows 10+, and the server needs only SSH. The tunnel restarts with backoff after a drop.
+- **What goes through it:** only order requests (place/modify/cancel), on a separate Kite client with `proxies=` and the token copied from the logged-in client. Reads, prices, login and the ticker go direct, because Kite checks the IP only on order requests.
+- **Safety check:** every 30 s the public IP is fetched through the tunnel (`socks5h`, so names resolve at the server) and must equal `ORDER_GATEWAY_IP`. Orders are refused with a new `GATEWAY` error unless that check passed within 90 s. They're never sent from another IP. `ORDER_GATEWAY_IP` is required whenever a gateway is configured.
+- **Settings:** a new "Order gateway" section with a **Test gateway** button. Saving checks that the key file exists, and the host is validated as a plain name or IP. `ORDER_PROXY` allows an existing proxy instead of the managed tunnel.
+- **Warnings:** a red banner in LIVE when the gateway isn't confirmed; a Diagnostics row; the IP-rejection hints now point to the gateway.
+- **Guide:** `docs/ORDER_GATEWAY.md`, a step-by-step setup on AWS Lightsail Mumbai.
+- **Dependency:** `PySocks` pinned.
+- **Tests:** a real SOCKS5 hop, health and staleness, tunnel restart, refusal when unconfirmed, the separate order client, settings validation.
+
 ## 1.1.0 — 2026-12-09: trade history that can't be lost
 
 - **Cloud copy:** within a minute of any trade activity, daily, and when the app stops, the database is copied (online backup, integrity-checked, written atomically) to `data/backups/` and to a cloud-synced folder. `CLOUD_DIR` blank detects iCloud Drive, Google Drive, OneDrive or Dropbox; Settings can change it. Each computer writes to its own `kite-scalp/<machine>/` folder, so two computers never overwrite each other.

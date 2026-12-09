@@ -13,9 +13,10 @@ day. This guide covers daily use. The README covers setup details and configurat
    - enter your Kite **API key** and **API secret**;
    - copy the **redirect URL** shown there into your app on the Kite developer console;
    - click **Save settings**, then **Restart now to apply**.
-4. In the Kite developer console, register the **static IP** your computer uses. If Kite says an
-   IP like `2401:…` is not allowed, your connection is using IPv6: register that address too,
-   or turn IPv6 off for your network connection.
+4. Static IP: Kite accepts orders only from a registered static IP. On a 5G, mobile or changing
+   connection, set up the **order gateway** ([ORDER_GATEWAY.md](ORDER_GATEWAY.md), about 15
+   minutes). On a fixed-line connection with a static IPv4 from your provider, register that
+   address in the Kite developer console instead.
 5. Leave **DRY RUN** on until you have practised a few trades.
 
 ## Every trading day
@@ -117,7 +118,8 @@ History is never only in one place. The app keeps it in three, automatically:
 |---|---|
 | "Another copy of kite-scalp is already running" | Use the browser tab that's already open, or close the other launcher window. |
 | "Port 8000 is already in use" | Another program uses the port: close it, or change **Port** in Settings. |
-| Orders rejected: "IP … is not allowed" | Register that IP in the Kite developer console (see First-time setup, step 4). |
+| Orders rejected: "IP … is not allowed" | See First-time setup, step 4: set up the order gateway, or register a fixed IP. |
+| Red banner "Order gateway not confirmed" | The tunnel to your server is down, so orders are held back. See the troubleshooting table in [ORDER_GATEWAY.md](ORDER_GATEWAY.md). |
 | Prices not moving | The **Ticker** dot should be green. Check the internet connection and that you're logged in. |
 | The Mac still sleeps | A closed MacBook lid sleeps unless an external display is attached. Keep the lid open and plugged in. |
 | Something looks wrong | Diagnostics shows the connection details, and `logs/kite_scalp.log` the full record. Daily backups are in `data/backups/` and in your cloud folder. |
