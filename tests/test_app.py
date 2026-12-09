@@ -623,3 +623,38 @@ def test_live_kill_switch_without_login_is_refused(live_env):
         assert r.status_code == 409 and "Not logged in" in r.json()["detail"]
         s = c.get("/api/status").json()
         assert s["trading"]["halt"] is None and s["trading"]["auto_blocked"] is None
+
+
+# ---------------------------------------------------------------- trade history copies
+
+
+def test_history_copy_runs_when_history_changes(tmp_path):
+    from kite_scalp.app import create_app
+    cloud = tmp_path / "icloud"
+    cloud.mkdir()
+    s = load_settings(env_file=tmp_path / "none", environ={"DB_PATH": str(tmp_path / "data" / "t.db"),
+                                                           "CLOUD_DIR": str(cloud)})
+    app = create_app(s, kite_factory=FakeKite, ticker_factory=FakeTicker, call_in_reactor=direct_call,
+                     csv_fetcher=fake_fetch, background_tasks=False)
+    with local_client(app) as c:
+        st = c.app.state.s
+        h = c.post("/api/history/sync").json()
+        assert h["problem"] is None and h["last_ok"]
+        target = st.history_target
+        assert (target / "history" / "trades.csv").exists() and (target / "backups").is_dir()
+        assert (tmp_path / "data" / "backups").is_dir()
+        first = h["last_ok"]
+        clock_calls = c.portal.call(st.sync_history)                    # nothing changed: no new copy
+        assert clock_calls["last_ok"] == first
+        c.post("/api/watchlists", json={"name": "W"})                    # not trade history: still skipped
+        assert c.portal.call(st.sync_history)["last_ok"] == first
+        assert c.get("/api/status").json()["history"]["folder"] == str(target)
+
+
+def test_no_cloud_folder_is_warned(tmp_path):
+    from kite_scalp.app import create_app
+    s = load_settings(env_file=tmp_path / "none", environ={"DB_PATH": str(tmp_path / "t.db"), "CLOUD_DIR": "off"})
+    app = create_app(s, kite_factory=FakeKite, ticker_factory=FakeTicker, call_in_reactor=direct_call,
+                     csv_fetcher=fake_fetch, background_tasks=False)
+    with local_client(app) as c:
+        assert "only on this computer" in c.get("/api/status").json()["history"]["problem"]

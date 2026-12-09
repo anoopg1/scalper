@@ -1,4 +1,4 @@
-"""Housekeeping: daily database backups, private file permissions, candle pruning."""
+"""Housekeeping: private file permissions and candle pruning (backups: see cloudsync)."""
 
 from __future__ import annotations
 
@@ -7,35 +7,13 @@ import os
 import sqlite3
 import stat
 import sys
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-KEEP_BACKUPS = 14
 INTRADAY_KEEP_DAYS = 10   # EMA/RSI need a few sessions of intraday candles
 DAILY_KEEP_DAYS = 200     # average volume needs at most 60 sessions
-
-
-def backup(conn: sqlite3.Connection, backup_dir: Path, today: date, keep: int = KEEP_BACKUPS) -> Path | None:
-    """One consistent copy per day via SQLite's online backup; keeps the newest `keep`."""
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    target = backup_dir / f"kite_scalp-{today.isoformat()}.sqlite3"
-    made = None
-    if not target.exists():
-        tmp = target.with_suffix(".part")
-        dest = sqlite3.connect(tmp)
-        try:
-            conn.backup(dest)
-        finally:
-            dest.close()
-        tmp.replace(target)
-        secure(target)
-        made = target
-        log.info("database backed up to %s", target)
-    for old in sorted(backup_dir.glob("kite_scalp-*.sqlite3"))[:-keep]:
-        old.unlink()
-    return made
 
 
 def prune_candles(conn: sqlite3.Connection, now: datetime) -> int:
@@ -70,6 +48,6 @@ def secure_all(project_root: Path, db_path: Path) -> None:
 
 
 def daily(conn: sqlite3.Connection, db_path: Path, project_root: Path, now: datetime) -> None:
+    """Permissions and pruning. Backups are made by cloudsync (local and off-computer)."""
     secure_all(project_root, db_path)
-    backup(conn, db_path.parent / "backups", now.date())
     prune_candles(conn, now)

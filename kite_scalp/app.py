@@ -29,7 +29,7 @@ from . import __version__
 from . import constituents as cons
 from . import instruments as inst
 from . import journal as jr
-from . import maintenance
+from . import cloudsync, maintenance
 from . import screener as scr
 from . import security
 from . import settings_store
@@ -124,6 +124,9 @@ class AppState:
         self.reconciler = Reconciler(self.db, self.broker, self.engine, now, notify=self.notify_trades)
         self.journal = self.engine.journal
         self.system_info: dict[str, Any] = {}
+        self.history_target = cloudsync.resolve_target(settings.cloud_dir)
+        self._history_version: tuple[Any, ...] | None = None
+        self._history_lock = asyncio.Lock()
         self.last_suspend: dict[str, Any] | None = None
         self.candles = scr.CandleCache(self.db, self.gateway.historical, now,
                                        logged_in=lambda: not self.login_needed)
@@ -196,6 +199,31 @@ class AppState:
         if done:
             self.notify_trades()
         return done
+
+    async def sync_history(self, force: bool = False) -> dict[str, Any]:
+        """Back up the database (locally and to the cloud folder) and export readable history,
+        if trade history changed since the last copy or no copy was made today."""
+        version = cloudsync.history_version(self.db)
+        state = cloudsync.load_state(self.db) or {}
+        today = self.now().date().isoformat()
+        if not force and version == self._history_version and (state.get("ok_at") or "")[:10] == today \
+                and not state.get("error"):
+            return cloudsync.status_dict(state, self.history_target, self.now())
+        async with self._history_lock:
+            try:
+                info = await asyncio.to_thread(cloudsync.run, self.settings.db_path,
+                                               self.settings.db_path.parent / "backups", self.history_target,
+                                               self.now().date())
+            except Exception as exc:  # noqa: BLE001 - shown as a banner; retried next minute
+                log.error("trade history copy failed: %s", exc)
+                cloudsync.save_state(self.db, False, self.now(), error=f"{type(exc).__name__}: {exc}")
+            else:
+                cloudsync.save_state(self.db, True, self.now(), info)
+                self._history_version = version
+                if self.history_target is not None:
+                    maintenance.secure(self.history_target)
+        self.notify_trades()
+        return cloudsync.status_dict(cloudsync.load_state(self.db), self.history_target, self.now())
 
     def record_suspend(self, start: float, end: float) -> None:
         tz = self.settings.timezone
@@ -415,6 +443,7 @@ class AppState:
             | {"findings": len(self.reconciler.report["items"])},
             "protection": self.reconciler.protection,
             "system": {**self.system_info, "last_suspend": self.last_suspend},
+            "history": cloudsync.status_dict(cloudsync.load_state(self.db), self.history_target, self.now()),
             "trading": {
                 "entry_block": self.entry_block(),
                 "halt": self.squareoff.halt_info(),
@@ -472,6 +501,13 @@ def create_app(
                     log.exception("daily maintenance failed")
             await asyncio.sleep(600)
 
+    async def history_loop(state: AppState) -> None:
+        """Copy trade history (local backups + cloud folder) whenever it changes, and daily."""
+        while True:
+            with contextlib.suppress(Exception):
+                await state.sync_history()
+            await asyncio.sleep(60)
+
     async def suspend_loop(state: AppState) -> None:
         """Notice that the computer slept with the app open, and catch up at once on wake."""
         monitor = SuspendMonitor()
@@ -520,6 +556,7 @@ def create_app(
                  asyncio.create_task(charges_loop(state)),
                  asyncio.create_task(suspend_loop(state)),
                  asyncio.create_task(maintenance_loop(state)),
+                 asyncio.create_task(history_loop(state)),
                  asyncio.create_task(state.candles.work(state.is_fno))] if background_tasks else []
         try:
             yield
@@ -530,6 +567,9 @@ def create_app(
                     await task
             state.ticker.stop()
             await state.engine.wait_idle()
+            if background_tasks:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(state.sync_history(force=True), timeout=20)   # last copy on exit
             state.db.close()
 
     app = FastAPI(title="kite-scalp", version=__version__, lifespan=lifespan)
@@ -943,6 +983,11 @@ def create_app(
         state.engine.audit("RESTART", "Restart requested from the Settings page")
         asyncio.get_running_loop().call_later(0.5, on_restart)
         return {"restarting": True}
+
+    @app.post("/api/history/sync")
+    async def history_sync(request: Request) -> dict[str, Any]:
+        """Copy trade history now (local backup + cloud folder)."""
+        return await st(request).sync_history(force=True)
 
     @app.get("/api/audit")
     async def audit(request: Request, limit: int = 100) -> list[dict[str, Any]]:

@@ -69,6 +69,7 @@
   #login-banner.danger { background: var(--down); color: #fff; }
   #login-banner.danger .muted { color: rgba(255,255,255,.85); }
   #auto-banner, #suspend-banner { background: var(--down); color: #fff; font-weight: 600; }
+  #history-banner { background: color-mix(in srgb, var(--warn) 14%, var(--panel)); font-weight: 600; }
   #err-banner { background: color-mix(in srgb, var(--down) 12%, var(--panel)); color: var(--down); white-space: pre-wrap; }
   #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
   .toast { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); box-shadow: var(--shadow);
@@ -369,6 +370,9 @@
 
 <div class="banner" id="live-banner">LIVE — real orders are sent to the exchange</div>
 <div class="banner" id="auto-banner"></div>
+<div class="banner" id="history-banner"><span id="history-text"></span><span class="spacer"></span>
+  <button class="btn" onclick="copyHistoryNow()">Copy now</button>
+  <a class="btn" href="#settings">Settings</a></div>
 <div class="banner" id="suspend-banner"><span id="suspend-text"></span><span class="spacer"></span>
   <button class="btn" onclick="dismissSuspend()">Dismiss</button></div>
 <div class="banner" id="login-banner">
@@ -503,6 +507,10 @@
             <div class="f"><label>Auto square-off time (IST)</label><span class="field"><input id="set-sq" type="time"></span></div>
             <div class="f"><label>Port</label><span class="field"><input id="set-port" inputmode="numeric"></span></div>
           </div>
+          <div class="f"><label>Cloud folder for trade history <span class="muted">(blank = detect iCloud Drive / OneDrive / Google Drive / Dropbox; "off" = this computer only)</span></label>
+            <span class="field"><input id="set-cloud" autocomplete="off" spellcheck="false" placeholder="detect automatically"></span>
+            <div class="muted" style="font-size:12px;margin-top:4px">Copying to: <code id="set-cloud-now">—</code> · last copied <span id="set-cloud-last">never</span>
+              · <a href="#" onclick="copyHistoryNow(); return false">copy now</a></div></div>
           <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="set-awake" style="margin-top:3px"><span>Keep the computer awake while the app runs <span class="muted">(recommended: a sleeping computer can't track stop-losses)</span></span></label>
           <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="set-browser" style="margin-top:3px"><span>Open the browser when the app starts</span></label>
         </div></div>
@@ -1717,6 +1725,12 @@ async function loadSettings() {
   $("set-secret-state").textContent = v.API_SECRET_SET ? "(set)" : "(not set)";
   $("set-sq").value = v.AUTO_SQUAREOFF_TIME; $("set-port").value = v.PORT;
   $("set-awake").checked = v.KEEP_AWAKE; $("set-browser").checked = v.OPEN_BROWSER;
+  $("set-cloud").value = v.CLOUD_DIR || "";
+  try {
+    const h = (await (await fetch("/api/status")).json()).history || {};
+    $("set-cloud-now").textContent = h.folder || "nowhere (this computer only)";
+    $("set-cloud-last").textContent = h.last_ok ? new Date(h.last_ok).toLocaleString("en-IN") : "never";
+  } catch (e) {}
   $("set-redirect").textContent = `http://127.0.0.1:${v.PORT}/login/callback`;
   $("set-phrase").textContent = setMeta.go_live_phrase;
   $("set-running").textContent = `running now: ${setMeta.running.mode.replace("_", " ")}, square-off ${setMeta.running.auto_squareoff_time}`;
@@ -1731,7 +1745,8 @@ $("set-mode").addEventListener("click", e => { const b = e.target.closest("butto
 
 async function saveSettings() {
   const values = { API_KEY: $("set-key").value.trim(), AUTO_SQUAREOFF_TIME: $("set-sq").value, PORT: $("set-port").value.trim(),
-                   KEEP_AWAKE: $("set-awake").checked, OPEN_BROWSER: $("set-browser").checked, DRY_RUN: setMode === "dry" };
+                   KEEP_AWAKE: $("set-awake").checked, OPEN_BROWSER: $("set-browser").checked, DRY_RUN: setMode === "dry",
+                   CLOUD_DIR: $("set-cloud").value.trim() };
   if ($("set-secret").value) values.API_SECRET = $("set-secret").value;
   try {
     const r = await send("PUT", "/api/settings", { values, confirm: $("set-confirm").value });
@@ -1742,6 +1757,15 @@ async function saveSettings() {
     toast("Settings saved");
   } catch (e) { $("set-msg").textContent = e.message; $("set-msg").className = "note-err"; return; }
   $("set-msg").className = "muted";
+}
+
+async function copyHistoryNow() {
+  try {
+    const h = await send("POST", "/api/history/sync");
+    toast(h.problem ? h.problem : `Trade history copied to ${h.folder}`, !!h.problem);
+  } catch (e) { fail(e); }
+  refreshStatus();
+  if (location.hash === "#settings") loadSettings();
 }
 
 async function restartApp() {
@@ -1829,6 +1853,9 @@ async function refreshStatus() {
       `fills and stop-losses were not tracked meanwhile. Everything was re-checked on wake; review Positions.`;
   }
   $("suspend-banner").dataset.key = susKey || "";
+  const hist = s.history || {};
+  $("history-banner").classList.toggle("show", !!hist.problem);
+  $("history-text").textContent = hist.problem || "";
   const ab = s.trading && s.trading.auto_blocked;
   $("auto-banner").classList.toggle("show", !!ab);
   $("auto-banner").textContent = ab || "";
@@ -1866,6 +1893,8 @@ async function refreshStatus() {
     ["Last API error", a.last_error ? `${a.last_error.kind}: ${a.last_error.message}` : "—"],
     ["Ticker", w.connected ? `connected, ${w.subscribed} instruments` : "not connected"],
     ["Keep awake", s.system && s.system.keep_awake ? `on (${s.system.keep_awake})` : "off: the app stops while the computer sleeps"],
+    ["Trade history copy", hist.folder ? `${hist.folder}` : "only on this computer"],
+    ["Last copied", hist.last_ok ? new Date(hist.last_ok).toLocaleString("en-IN") : "never"],
     ["Instruments", `NSE ${c.NSE || 0}, NFO ${c.NFO || 0} (${s.instruments.fetched_on.NSE || "never"})`],
   ].flatMap(([k, v]) => [el("span", {}, k), el("span", {}, v)]));
 

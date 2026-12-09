@@ -47,7 +47,7 @@ day. This guide covers daily use. The README covers setup details and configurat
 - Re-checking everything with Kite on start, after login, every few seconds, and after the
   computer wakes from sleep.
 - Keeping the computer awake while running.
-- A daily backup of all data in `data/backups/` (last 14 days).
+- Copying your trade history to `data/backups/` and to your cloud folder, readable from any device (see below).
 - A journal of every trade, with Kite's charges, on the **Journal** tab.
 
 ## Banners: what they mean
@@ -76,6 +76,32 @@ needs a Kite login; without one, use Kite web or the Kite app.
 - Changes take effect after **Restart now to apply** (with the launcher), or after you stop
   and start the app yourself.
 
+## Your trade history: where it is kept
+
+History is never only in one place. The app keeps it in three, automatically:
+
+| Where | What | Kept |
+|---|---|---|
+| `data/kite_scalp.sqlite3` on this computer | The live database | Always |
+| `data/backups/` on this computer | Daily copies of the full database | Newest 30 days, plus the first copy of every month, forever |
+| **Your cloud folder** (iCloud Drive by default) → `kite-scalp/<computer name>/` | `history/*.csv`: every trade, order, fill and daily P&L, readable on any device. `backups/`: database copies for restoring (Kite token removed) | Same as above |
+
+- **When:** the cloud copy is updated within a minute of any trade activity, once a day, and when you stop the app.
+- **Reading it anywhere:**
+  - iPhone/iPad: Files → iCloud Drive → kite-scalp;
+  - any browser: icloud.com → Drive;
+  - Windows: the iCloud app.
+
+  `history/trades.csv` opens in Numbers, Excel or Google Sheets.
+- **Another cloud:** to use OneDrive, Google Drive or Dropbox instead, install its desktop app and put its folder in **Settings → Cloud folder**. Leaving the field blank detects one automatically.
+- **Warnings:** a yellow banner appears if history is only on this computer, if copying fails, or if the cloud copy is more than a day old. **Copy now** retries immediately.
+- **What's never copied:** `.env` (your API secret). Your Kite login token is removed from cloud copies.
+
+**Restoring** (new computer, or a damaged database):
+1. Stop the app.
+2. Copy the newest `kite_scalp-YYYY-MM-DD.sqlite3`, from `data/backups/` or from the cloud folder's `backups/`, to `data/kite_scalp.sqlite3`.
+3. Start the app and log in. Instruments and candles download again by themselves.
+
 ## Moving to another computer
 
 1. Copy the whole folder, or `git clone`, then copy `.env` and `data/kite_scalp.sqlite3` across.
@@ -94,4 +120,4 @@ needs a Kite login; without one, use Kite web or the Kite app.
 | Orders rejected: "IP … is not allowed" | Register that IP in the Kite developer console (see First-time setup, step 4). |
 | Prices not moving | The **Ticker** dot should be green. Check the internet connection and that you're logged in. |
 | The Mac still sleeps | A closed MacBook lid sleeps unless an external display is attached. Keep the lid open and plugged in. |
-| Something looks wrong | Diagnostics shows the connection details, and `logs/kite_scalp.log` the full record. A backup from each of the last 14 days is in `data/backups/`. |
+| Something looks wrong | Diagnostics shows the connection details, and `logs/kite_scalp.log` the full record. Daily backups are in `data/backups/` and in your cloud folder. |

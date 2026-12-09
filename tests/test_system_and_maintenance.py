@@ -48,19 +48,6 @@ def test_suspend_detection():
     assert m.tick() is None
 
 
-def test_backup_is_daily_consistent_and_rotated(tmp_path):
-    conn = open_db(tmp_path / "db.sqlite3")
-    conn.execute("INSERT INTO watchlists(name, created_at) VALUES ('W', 'n')")
-    d = tmp_path / "backups"
-    for i in range(16):
-        maintenance.backup(conn, d, date(2026, 12, 1) + timedelta(days=i))
-    assert maintenance.backup(conn, d, date(2026, 12, 16)) is None          # once per day
-    files = sorted(p.name for p in d.iterdir())
-    assert len(files) == maintenance.KEEP_BACKUPS and files[-1] == "kite_scalp-2026-12-16.sqlite3"
-    copy = sqlite3.connect(d / files[-1])
-    assert copy.execute("SELECT name FROM watchlists").fetchone()[0] == "W"
-
-
 def test_prune_candles(tmp_path):
     conn = open_db(tmp_path / "db.sqlite3")
     now = datetime(2026, 12, 9, 10, 0, tzinfo=IST)

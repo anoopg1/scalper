@@ -43,7 +43,13 @@ Without the launcher, the Settings page can't restart the app: stop it with Ctrl
   copies would both manage the same orders.
 - **Local only:** the app accepts requests only from this computer and from its own page.
   Another website open in your browser can't press Buy or the kill switch.
-- **Backups:** `data/backups/` gets one database copy a day; the newest 14 are kept.
+- **Trade history is never only here:** within a minute of any trade activity, the app copies
+  the database to `data/backups/` and to a cloud-synced folder. By default that's iCloud Drive;
+  set `CLOUD_DIR` or use the Settings page for another. The cloud folder also gets readable CSVs
+  of every trade, order, fill and daily P&L, which open on any device. Retention: the newest 30
+  daily copies plus the first of every month, forever. The Kite token is removed from cloud
+  copies and `.env` is never copied. A banner warns if the copy is missing, failing or stale.
+  See the user guide.
 - **Private files:** `.env` (API secret) and the database (today's Kite token) are readable
   only by your user account.
 
@@ -217,6 +223,7 @@ functions that fail the test, so no test can reach a live order endpoint.
 | `INDICES_CONFIG` | `config/indices.toml` | Indices and constituent sources. |
 | `KEEP_AWAKE` | `true` | Prevent idle sleep while the app runs. |
 | `OPEN_BROWSER` | `true` | Open the browser on start. |
+| `CLOUD_DIR` | *(detect)* | Cloud-synced folder for trade history copies; `off` = this computer only. |
 | `LOG_DIR`, `LOG_LEVEL` | `logs`, `INFO` | Daily rotating file, timestamps in IST. |
 
 ## Layout
@@ -244,7 +251,8 @@ kite_scalp/
   journal.py        trade journal: append-only events, derived summaries, stats, CSV
   security.py       local-only request guards (Host, Origin, X-Kite-Scalp header)
   system.py         keep-awake, single-instance lock, sleep detection
-  maintenance.py    daily backups, file permissions, candle pruning
+  maintenance.py    file permissions, candle pruning
+  cloudsync.py      trade history copies: local + cloud backups, readable CSV history
   settings_store.py Settings page: validated .env editing
   screener.py       screener: config, universe, candle cache and budget, filters, sorting, saved screens
   indicators.py     EMA and RSI (Wilder)

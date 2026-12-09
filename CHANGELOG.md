@@ -2,6 +2,14 @@
 
 Decisions not specified in the original brief.
 
+## 1.1.0 — 2026-12-09: trade history that can't be lost
+
+- **Cloud copy:** within a minute of any trade activity, daily, and when the app stops, the database is copied (online backup, integrity-checked, written atomically) to `data/backups/` and to a cloud-synced folder. `CLOUD_DIR` blank detects iCloud Drive, Google Drive, OneDrive or Dropbox; Settings can change it. Each computer writes to its own `kite-scalp/<machine>/` folder, so two computers never overwrite each other.
+- **Readable history:** the cloud folder also gets `history/trades.csv`, `orders.csv`, `journal_events.csv`, `daily_pnl.csv` and `audit_log.csv`, rewritten each time with the complete history. Trades from before the journal get their exit type and price rebuilt from their orders.
+- **Retention:** the newest 30 daily copies plus the first copy of every month, kept forever. This replaces "last 14 days".
+- **Cloud copies:** the Kite token and re-downloadable caches are removed (10 MB → 0.6 MB). `.env` is never copied.
+- **Warnings:** a banner if history is only on this computer, if copying fails, or if the cloud copy is over a day old; **Copy now** retries. Copying runs in a worker thread on its own read-only connection, so it never pauses trading.
+
 ## 1.0.0 — 2026-12-09
 
 The first finished release, for personal use on Mac and Windows.

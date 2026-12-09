@@ -18,7 +18,8 @@ from dotenv import dotenv_values
 from .config import ConfigError, load_settings
 from .maintenance import secure
 
-EDITABLE = ("API_KEY", "API_SECRET", "DRY_RUN", "AUTO_SQUAREOFF_TIME", "KEEP_AWAKE", "OPEN_BROWSER", "PORT")
+EDITABLE = ("API_KEY", "API_SECRET", "DRY_RUN", "AUTO_SQUAREOFF_TIME", "KEEP_AWAKE", "OPEN_BROWSER", "PORT",
+            "CLOUD_DIR")
 GO_LIVE_PHRASE = "GO LIVE"
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 
@@ -38,6 +39,7 @@ def read(env_path: Path) -> dict[str, Any]:
         "KEEP_AWAKE": v.get("KEEP_AWAKE", "true").strip().lower() not in ("false", "0", "no"),
         "OPEN_BROWSER": v.get("OPEN_BROWSER", "true").strip().lower() not in ("false", "0", "no"),
         "PORT": int(v.get("PORT", "8000") or 8000),
+        "CLOUD_DIR": v.get("CLOUD_DIR", ""),
     }
 
 
@@ -65,6 +67,10 @@ def update(env_path: Path, changes: dict[str, Any], confirm: str | None = None) 
         settings = load_settings(env_file=Path(os.devnull), environ=merged)
     except ConfigError as exc:
         raise SettingsError(str(exc)) from exc
+
+    cloud = clean.get("CLOUD_DIR", "")
+    if cloud and cloud.lower() not in ("off", "none") and not Path(os.path.expanduser(cloud)).is_dir():
+        raise SettingsError(f"cloud folder not found: {cloud}")
 
     going_live = "DRY_RUN" in clean and settings.live and read(env_path)["DRY_RUN"]
     if going_live and (confirm or "").strip().upper() != GO_LIVE_PHRASE:
