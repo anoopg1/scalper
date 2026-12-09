@@ -93,19 +93,48 @@ class InstanceLock:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             fh.close()
-            raise AlreadyRunning(
-                f"Another copy of kite-scalp is already running with this database ({self.path.parent}). "
-                "Use that copy, or stop it first: two copies would both manage the same orders.") from exc
+            raise AlreadyRunning(self._message()) from exc
+        # Second check: OS file locks are not always enforced on shared or network folders
+        # (seen on a Docker folder shared from macOS). The lock file holds the owner's PID.
+        fh.seek(0)
+        owner = fh.read().strip()
+        if sys.platform != "win32" and owner.isdigit() and _running_kite_scalp(int(owner)):
+            fh.close()
+            raise AlreadyRunning(self._message())
         fh.seek(0)
         fh.truncate()
         fh.write(str(os.getpid()))
         fh.flush()
         self._fh = fh
 
+    def _message(self) -> str:
+        return (f"Another copy of kite-scalp is already running with this database ({self.path.parent}). "
+                "Use that copy, or stop it first: two copies would both manage the same orders.")
+
     def release(self) -> None:
         if self._fh:
             self._fh.close()
             self._fh = None
+
+
+def _running_kite_scalp(pid: int) -> bool:
+    """Is `pid` a live kite-scalp process other than this one? (POSIX only.)"""
+    if pid == os.getpid() or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)                     # signal 0: existence check only
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True                         # exists, owned by another user: assume it's running
+    proc = Path(f"/proc/{pid}/cmdline")
+    try:
+        cmd = (proc.read_bytes().replace(b"\0", b" ").decode(errors="replace") if proc.exists() else
+               subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
+                              timeout=5).stdout)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return "kite_scalp" in cmd             # a stale PID now used by another program doesn't count
 
 
 # ================================================================ suspend detection

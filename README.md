@@ -13,6 +13,7 @@ the Settings page with a typed confirmation. The day-to-day manual is
 2. Start the app:
    - **Mac:** double-click **`Start kite-scalp.command`** (the first time: right-click → Open).
    - **Windows:** double-click **`Start kite-scalp.bat`**.
+   - **Linux:** in a terminal, run `./"Start kite-scalp.command"`.
 
    The first run creates the Python environment, installs everything and creates `.env` in
    DRY RUN. The browser opens at http://127.0.0.1:8000.
@@ -43,7 +44,7 @@ from the registered IP. Setup takes about 15 minutes: [docs/ORDER_GATEWAY.md](do
 ## Safety while running
 
 - **Keep awake:** while the app runs, the computer doesn't idle-sleep (`caffeinate` on Mac,
-  `SetThreadExecutionState` on Windows). A sleeping computer can't track fills or stop-losses.
+  `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux desktops). A sleeping computer can't track fills or stop-losses.
   A closed MacBook lid still sleeps unless an external display is attached. If the computer
   slept during market hours anyway, a red banner says when, and everything is re-checked on wake.
 - **One copy only:** a second copy using the same `data/` folder refuses to start, because two

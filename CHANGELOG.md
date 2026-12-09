@@ -2,6 +2,12 @@
 
 Decisions not specified in the original brief.
 
+## 1.2.1 — 2026-12-09: Linux verified
+
+- **Tested on Linux:** Debian 13, Python 3.12 in Docker. All tests pass. The launcher works from scratch: it creates the environment, installs packages, creates a DRY RUN `.env`, starts the app, and refuses cross-site requests.
+- **Launcher:** it uses `sha256sum` when present (many Linux systems lack `shasum`), and installs packages with retries (`--retries 10 --timeout 60`) for flaky networks. Linux users run it from a terminal.
+- **Second-copy guard:** on a folder shared from macOS into Docker, the OS file lock wasn't enforced after the lock file was recreated, so a second copy started. On Mac and Linux, the lock file now also records the owner's process ID, and a new copy refuses to start while that process is a live kite-scalp. A stale ID left by a crash or reused by another program doesn't block. Windows keeps its own lock, which is reliable on its file system.
+
 ## 1.2.0 — 2026-12-09: order gateway for a static IP
 
 Kite accepts orders only from the registered static IP, and SEBI requires it to be the client's

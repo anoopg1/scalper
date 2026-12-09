@@ -16,7 +16,7 @@ set OLD=
 if exist .venv\requirements.sha256 set /p OLD=<.venv\requirements.sha256
 if not "%NEW%"=="%OLD%" (
   echo Installing requirements...
-  .venv\Scripts\python -m pip install -q -r requirements.txt || (echo Installing requirements failed. & pause & exit /b 1)
+  .venv\Scripts\python -m pip install -q --retries 10 --timeout 60 -r requirements.txt || (echo Installing requirements failed. & pause & exit /b 1)
   >.venv\requirements.sha256 echo %NEW%
 )
 

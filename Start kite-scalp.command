@@ -1,5 +1,6 @@
 #!/bin/bash
-# kite-scalp launcher for macOS (and Linux). Double-click it in Finder.
+# kite-scalp launcher for macOS and Linux. Mac: double-click it in Finder.
+# Linux: run it from a terminal:  ./"Start kite-scalp.command"
 # First run creates the Python environment, installs requirements and a DRY RUN .env.
 cd "$(dirname "$0")" || exit 1
 
@@ -21,13 +22,14 @@ fi
 
 # Install requirements on first run and whenever requirements.txt changes.
 STAMP=.venv/.requirements.sha256
-NEW=$(shasum -a 256 requirements.txt | cut -d' ' -f1)
+if command -v sha256sum >/dev/null 2>&1; then NEW=$(sha256sum requirements.txt | cut -d' ' -f1)
+else NEW=$(shasum -a 256 requirements.txt | cut -d' ' -f1); fi
 if [ "$(cat "$STAMP" 2>/dev/null)" != "$NEW" ]; then
   echo "Installing requirements..."
   if command -v uv >/dev/null 2>&1; then
     uv pip install -q --python .venv/bin/python -r requirements.txt || pause_exit 1
   else
-    .venv/bin/python -m pip install -q -r requirements.txt || pause_exit 1
+    .venv/bin/python -m pip install -q --retries 10 --timeout 60 -r requirements.txt || pause_exit 1
   fi
   echo "$NEW" > "$STAMP"
 fi

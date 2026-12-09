@@ -8,7 +8,8 @@ day. This guide covers daily use. The README covers setup details and configurat
 
 1. Install Python 3.12 from python.org.
 2. Double-click **Start kite-scalp.command** (Mac; the first time, right-click → Open) or
-   **Start kite-scalp.bat** (Windows). The first start takes a minute while it installs.
+   **Start kite-scalp.bat** (Windows). On Linux, run `./"Start kite-scalp.command"` in a terminal.
+   The first start takes a minute while it installs.
 3. In the app, open **Settings**:
    - enter your Kite **API key** and **API secret**;
    - copy the **redirect URL** shown there into your app on the Kite developer console;
@@ -94,6 +95,7 @@ History is never only in one place. The app keeps it in three, automatically:
   - Windows: the iCloud app.
 
   `history/trades.csv` opens in Numbers, Excel or Google Sheets.
+- **Linux:** there's no iCloud on Linux. Use Dropbox, or a OneDrive or Google Drive sync client, and set its folder in Settings.
 - **Another cloud:** to use OneDrive, Google Drive or Dropbox instead, install its desktop app and put its folder in **Settings → Cloud folder**. Leaving the field blank detects one automatically.
 - **Warnings:** a yellow banner appears if history is only on this computer, if copying fails, or if the cloud copy is more than a day old. **Copy now** retries immediately.
 - **What's never copied:** `.env` (your API secret). Your Kite login token is removed from cloud copies.

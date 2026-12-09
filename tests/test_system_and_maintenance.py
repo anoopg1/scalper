@@ -83,3 +83,26 @@ async def test_live_order_without_price_is_a_clean_error():
         await b.place_order(exchange="NSE", tradingsymbol="INFY", instrument_token=1, transaction_type="SELL",
                             quantity=1, order_type="SL", price=D("1"))
     assert [n for n, _ in g._kite.calls if n == "place_order"] == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PID check")
+def test_lock_also_refuses_when_os_lock_is_not_enforced(tmp_path):
+    """On shared/network folders the OS lock can be ignored; the PID in the lock file still stops a second copy."""
+    import subprocess
+    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "kite_scalp"])
+    unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        lockfile = tmp_path / "db.lock"
+        lockfile.write_text(str(live.pid))               # as if a copy were running, without an OS lock
+        with pytest.raises(AlreadyRunning):
+            InstanceLock(tmp_path / "db.sqlite3").acquire()
+        lockfile.write_text(str(unrelated.pid))          # stale PID reused by another program
+        a = InstanceLock(tmp_path / "db.sqlite3"); a.acquire(); a.release()
+        live.kill(); live.wait()
+        lockfile.write_text(str(live.pid))               # crashed copy: dead PID
+        b = InstanceLock(tmp_path / "db.sqlite3"); b.acquire()
+        assert lockfile.read_text() == str(os.getpid())
+        b.release()
+    finally:
+        for p in (live, unrelated):
+            p.kill()
