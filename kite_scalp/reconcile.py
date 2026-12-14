@@ -31,7 +31,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .broker import is_terminal
-from .engine import LEG_ROLES, STOPLOSS, TARGET, TradeEngine
+from .engine import LEG_ROLES, SPLIT_SEP, STOPLOSS, TARGET, TradeEngine
 
 log = logging.getLogger(__name__)
 
@@ -58,8 +58,12 @@ def _item(kind: str, severity: str, message: str, symbol: str | None = None,
 
 class Reconciler:
     def __init__(self, conn: sqlite3.Connection, broker: Any, engine: TradeEngine,
-                 now: Callable[[], datetime], notify: Callable[[], None] = lambda: None) -> None:
+                 now: Callable[[], datetime], notify: Callable[[], None] = lambda: None,
+                 squaring_off: Callable[[], bool] | None = None) -> None:
         self.conn = conn
+        # True only while a kill switch / auto square-off is flattening positions. After it ends
+        # (even if it failed, or the halt lasts the rest of the day), outside exits are linked.
+        self.squaring_off = squaring_off or (lambda: engine.halted is not None)
         self.broker = broker
         self.engine = engine
         self.now = now
@@ -148,10 +152,10 @@ class Reconciler:
 
     async def link_manual_exits(self, book: list[dict[str, Any]] | None = None) -> int:
         """Link outside orders that closed (part of) an open trade. Returns how many were linked."""
-        if self.engine.halted:
-            return 0  # during kill switch / square-off the broker positions are being flattened
+        if self.squaring_off():
+            return 0  # the broker positions are being flattened right now
         book = book if book is not None else await self.broker.orders()
-        ours = {r[0] for r in self.conn.execute("SELECT order_id FROM orders")}
+        ours = {r[0].split(SPLIT_SEP)[0] for r in self.conn.execute("SELECT order_id FROM orders")}
         open_trades = {k: list(v) for k, v in self.engine.open_by_instrument().items()}
         linked = 0
         for o in sorted(book, key=lambda x: str(x.get("order_timestamp") or "")):
@@ -169,6 +173,36 @@ class Reconciler:
                     trades[n] = (tid, signed - q if signed > 0 else signed + q)
                     linked += 1
                     break
+            else:
+                linked += await self._link_across_trades(o, trades)
+        return linked
+
+    async def _link_across_trades(self, o: dict[str, Any], trades: list[tuple[int, int]]) -> int:
+        """One finished outside order that closed several app trades at once, e.g. the broker's
+        own 15:20 square-off of the whole position. Its fill is shared out oldest trade first."""
+        if o.get("status") != "COMPLETE":
+            return 0  # a still-working order could fill more; wait until it is final
+        placed = _when(o.get("order_timestamp"))
+        fits: list[int] = []
+        for n, (tid, signed) in enumerate(trades):
+            reduces = (signed > 0 and o["transaction_type"] == "SELL") or (signed < 0 and o["transaction_type"] == "BUY")
+            t = self.conn.execute("SELECT entry_time FROM trades WHERE id = ?", (tid,)).fetchone()
+            if reduces and (placed is None or not t["entry_time"]
+                            or placed >= datetime.fromisoformat(t["entry_time"])):
+                fits.append(n)
+        left = int(o["filled_quantity"])
+        if len(fits) < 2 or left > sum(abs(trades[n][1]) for n in fits):
+            return 0  # does not match this app's trades: stays a reported mismatch
+        linked = 0
+        for n in sorted(fits, key=lambda n: trades[n][0]):
+            if not left:
+                break
+            tid, signed = trades[n]
+            q = min(left, abs(signed))
+            await self.engine.link_external_exit(tid, o, quantity=q)
+            trades[n] = (tid, signed - q if signed > 0 else signed + q)
+            left -= q
+            linked += 1
         return linked
 
     def acknowledge(self) -> None:

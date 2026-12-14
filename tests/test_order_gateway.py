@@ -43,6 +43,11 @@ class FakeProc:
         self.code = -15
 
 
+@pytest.fixture(autouse=True)
+def no_warmup_wait(monkeypatch):
+    monkeypatch.setattr(og, "TUNNEL_WARMUP_S", (0, 0))
+
+
 def cfg(**kw):
     base = dict(host="13.200.10.20", user="ubuntu", key_path="", expected_ip=STATIC)
     return og.GatewayConfig(**{**base, **kw})
@@ -217,3 +222,32 @@ def test_requests_really_travel_through_the_socks_proxy():
         og.IP_CHECK_URL = original
         http.shutdown()
         socks.close()
+
+
+async def test_first_check_waits_for_a_new_tunnel_to_connect():
+    calls = []
+
+    def slow_ssh(p):                                       # ssh needs a moment before the proxy answers
+        calls.append(p)
+        if len(calls) < 3:
+            raise requests.ConnectionError("proxy not up yet")
+        return STATIC
+    g = og.OrderGateway(cfg(), Clock(), spawn=FakeProc, check_ip=slow_ssh)
+    assert (await g.check())["ok"] and len(calls) == 3   # no false "DOWN" at startup
+    assert (await g.check())["ok"] and len(calls) == 4   # an already-running tunnel is checked once
+
+
+async def test_orders_refused_at_once_when_the_tunnel_dies():
+    clock, procs = Clock(), []
+    g = og.OrderGateway(cfg(), clock, spawn=lambda c: procs.append(FakeProc(c)) or procs[-1],
+                        check_ip=lambda p: STATIC)
+    await g.check()
+    g.require()                                            # fresh check, tunnel up
+    procs[0].code = 255                                    # ssh exits seconds after a good check
+    with pytest.raises(og.GatewayDown, match="not running"):
+        g.require()
+
+
+def test_ip_check_sees_ipv6_exits():
+    # api.kite.trade has an IPv6 address; an IPv4-only check would miss an IPv6 exit
+    assert og.IP_CHECK_URL == "https://api64.ipify.org"

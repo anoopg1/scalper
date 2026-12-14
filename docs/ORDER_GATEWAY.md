@@ -59,7 +59,7 @@ private: it's the key to your server.
 
 From your computer:
 ```sh
-ssh -i ~/.ssh/kite_gateway ubuntu@13.200.10.20 "curl -s https://api.ipify.org"
+ssh -i ~/.ssh/kite_gateway ubuntu@13.200.10.20 "curl -s https://api64.ipify.org"
 ```
 Type `yes` the first time. It should print your static IP. (Windows: use
 `$env:USERPROFILE\.ssh\kite_gateway` as the key path.)

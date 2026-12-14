@@ -328,7 +328,7 @@ class Journal:
         """Executed orders of a trade in the shape Kite's virtual contract note expects."""
         rows = self.conn.execute(
             "SELECT * FROM orders WHERE trade_id = ? AND filled_quantity > 0 ORDER BY rowid", (trade_id,))
-        return [{"order_id": r["order_id"], "exchange": r["exchange"], "tradingsymbol": r["tradingsymbol"],
+        return [{"order_id": r["order_id"].split("/")[0], "exchange": r["exchange"], "tradingsymbol": r["tradingsymbol"],
                  "transaction_type": r["transaction_type"], "variety": "regular", "product": "MIS",
                  "order_type": r["order_type"], "quantity": r["filled_quantity"],
                  "average_price": float(_d(r["average_price"]))} for r in rows]

@@ -34,10 +34,13 @@ import requests
 
 log = logging.getLogger(__name__)
 
-IP_CHECK_URL = "https://api.ipify.org"
+# api64 answers over IPv6 when the server would use IPv6 (as it would for api.kite.trade,
+# which has an IPv6 address too), so an unregistered IPv6 exit is caught, not missed.
+IP_CHECK_URL = "https://api64.ipify.org"
 HEALTH_INTERVAL_S = 30
 HEALTHY_FOR_S = 90           # a passed check stays valid this long
 RESTART_BACKOFF_S = (2, 5, 10, 30, 60)
+TUNNEL_WARMUP_S = (1.0, 1.5, 2.0, 3.0)   # retries right after (re)starting ssh
 
 
 @dataclass(frozen=True)
@@ -103,9 +106,10 @@ class OrderGateway:
     def _tunnel_alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def ensure_tunnel(self) -> None:
+    def ensure_tunnel(self) -> bool:
+        """Start ssh if it is not running. True when a new tunnel was just started."""
         if not self.cfg.host or self._tunnel_alive():
-            return
+            return False
         if self._proc is not None:
             err = (self._proc.stderr.read().decode(errors="replace").strip()[-300:]
                    if getattr(self._proc, "stderr", None) else "")
@@ -115,6 +119,7 @@ class OrderGateway:
         self._proc = self._spawn(self.cfg.ssh_command(ssh))
         self._restarts += 1
         log.info("order gateway: SSH tunnel to %s@%s started", self.cfg.user, self.cfg.host)
+        return True
 
     def stop(self) -> None:
         if self._tunnel_alive():
@@ -126,12 +131,18 @@ class OrderGateway:
         """Confirm orders would leave from the registered IP. Runs the blocking check in a thread."""
         if not self.cfg.enabled:
             return self.state
-        self.ensure_tunnel()
-        try:
-            ip = await asyncio.to_thread(self._check_ip, self.cfg.proxy)
-        except Exception as exc:  # noqa: BLE001 - any failure means "not confirmed"
-            self._set(False, None, f"cannot reach the internet through the gateway ({type(exc).__name__})")
-            return self.state
+        started = self.ensure_tunnel()
+        waits = TUNNEL_WARMUP_S if started else ()   # ssh needs a moment to connect
+        for attempt in range(len(waits) + 1):
+            try:
+                ip = await asyncio.to_thread(self._check_ip, self.cfg.proxy)
+                break
+            except Exception as exc:  # noqa: BLE001 - any failure means "not confirmed"
+                if attempt < len(waits) and self._tunnel_alive():
+                    await asyncio.sleep(waits[attempt])
+                    continue
+                self._set(False, None, f"cannot reach the internet through the gateway ({type(exc).__name__})")
+                return self.state
         if self.cfg.expected_ip and ip != self.cfg.expected_ip:
             self._set(False, ip, f"traffic leaves from {ip}, not the registered {self.cfg.expected_ip}")
         else:
@@ -149,6 +160,9 @@ class OrderGateway:
         """Raise GatewayDown unless a recent check confirmed the registered IP."""
         if not self.cfg.enabled:
             return
+        if self.cfg.host and not self._tunnel_alive():
+            raise GatewayDown(f"Order gateway not confirmed: SSH tunnel to {self.cfg.host} is not running. "
+                              "Orders are not sent from any other IP.")
         s = self.state
         fresh = s["checked_at"] and (self.now() - datetime.fromisoformat(s["checked_at"])).total_seconds() <= HEALTHY_FOR_S
         if not (s["ok"] and fresh):

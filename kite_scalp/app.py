@@ -127,7 +127,8 @@ class AppState:
         self.engine = TradeEngine(self.db, self.broker, now, notify=self.notify_trades)
         self.squareoff = SquareOff(self.db, self.broker, self.engine, now, settings.auto_squareoff_time,
                                    notify=self.notify_trades)
-        self.reconciler = Reconciler(self.db, self.broker, self.engine, now, notify=self.notify_trades)
+        self.reconciler = Reconciler(self.db, self.broker, self.engine, now, notify=self.notify_trades,
+                                     squaring_off=lambda: self.squareoff.running_id is not None)
         self.journal = self.engine.journal
         self.system_info: dict[str, Any] = {}
         self.history_target = cloudsync.resolve_target(settings.cloud_dir)

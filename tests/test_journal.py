@@ -245,3 +245,72 @@ def test_csv_export():
     out = jr.to_csv([s]).splitlines()
     assert out[0].split(",")[:4] == ["trade_id", "mode", "created_at", "exchange"]
     assert out[1].startswith("1,DRY_RUN,") and '"said ""wait"", then went"' in out[1]
+
+
+# ---- 2026-12-10 incident: the broker's own square-off closed two app trades with one order
+
+async def two_shorts(rig):
+    ids = []
+    for qty, px in ((1, "100"), (35, "101")):
+        tid = await rig.engine.place_entry(event(side="SHORT", qty=qty, limit=px))
+        await rig.settle()
+        await rig.fill(rig.orders(tid, "ENTRY")[0]["order_id"], qty, px)
+        rig.clock.t += timedelta(minutes=1)
+        ids.append(tid)
+    return ids
+
+
+async def outside_buy(rig, qty, fill=None, price="100.5"):
+    oid = await rig.broker.place_order(exchange="NSE", tradingsymbol="INFY", instrument_token=408065,
+                                       transaction_type="BUY", quantity=qty, order_type="LIMIT", price=D(price))
+    rig.broker.sim_fill(oid, qty if fill is None else fill, D(price))
+    await rig.settle()
+    return oid
+
+
+async def test_one_outside_order_closing_several_trades_is_shared_out(rig):
+    t9, t10 = await two_shorts(rig)
+    rig.engine.halted = "auto square-off failed"           # halt lasts the day, square-off not running
+    rig.rec.squaring_off = lambda: False
+    for t in (t9, t10):                                    # Kite's RMS cancels the legs first ...
+        for role in ("TARGET", "STOPLOSS"):
+            await rig.broker.cancel_order(rig.live(role, t)["order_id"])
+    await rig.settle()
+    oid = await outside_buy(rig, 36)                       # ... then squares off the whole position
+    await rig.rec.check_protection()
+    await rig.settle()
+    a, b = rig.engine.journal.summary(t9), rig.engine.journal.summary(t10)
+    assert a["closed"] and b["closed"] and a["exit_type"] == b["exit_type"] == "manual"
+    assert a["gross_pnl"] == "-0.50" and b["gross_pnl"] == "17.50"     # 1 x (100-100.5), 35 x (101-100.5)
+    assert rig.trade(t9)["status"] == rig.trade(t10)["status"] == "CLOSED"
+    assert all(rig.live(role, t) is None for role in ("TARGET", "STOPLOSS") for t in (t9, t10))
+    assert rig.engine.open_by_instrument() == {}
+    # charges are asked for with Kite's real order id and each trade's own share
+    notes = [rig.engine.journal.contract_note_params(t) for t in (t9, t10)]
+    assert [(n[-1]["order_id"], n[-1]["quantity"]) for n in notes] == [(oid, 1), (oid, 35)]
+    assert (await rig.rec.check_protection())["ok"]
+    await rig.rec.check_protection()                       # linking again changes nothing
+    assert rig.engine.journal.summary(t10)["gross_pnl"] == "17.50"
+
+
+async def test_outside_order_bigger_than_the_trades_is_not_shared_out(rig):
+    t9, t10 = await two_shorts(rig)
+    await outside_buy(rig, 40)                             # 4 more than the app's trades: not ours to explain
+    await rig.rec.check_protection()
+    await rig.settle()
+    assert not rig.engine.journal.summary(t9)["closed"] and not rig.engine.journal.summary(t10)["closed"]
+
+
+async def test_still_working_outside_order_waits_before_sharing_out(rig):
+    t9, t10 = await two_shorts(rig)
+    await outside_buy(rig, 36, fill=20)                    # partly filled, may fill more
+    await rig.rec.check_protection()
+    await rig.settle()
+    assert not rig.engine.journal.summary(t10)["closed"]
+
+
+async def test_no_linking_while_a_square_off_is_running(rig):
+    t9, t10 = await two_shorts(rig)
+    rig.rec.squaring_off = lambda: True
+    await outside_buy(rig, 36)
+    assert await rig.rec.link_manual_exits() == 0

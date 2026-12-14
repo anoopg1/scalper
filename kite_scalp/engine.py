@@ -51,6 +51,8 @@ log = logging.getLogger(__name__)
 
 ENTRY, TARGET, STOPLOSS, EXIT = "ENTRY", "TARGET", "STOPLOSS", "EXIT"
 LEG_ROLES = (TARGET, STOPLOSS)
+# One outside order that closed several trades is stored once per trade as "<order_id>/<trade_id>".
+SPLIT_SEP = "/"
 TAG_LETTER = {ENTRY: "E", TARGET: "T", STOPLOSS: "S", EXIT: "X"}
 
 # Flags that stop the program from placing or changing any order for a trade.
@@ -502,10 +504,14 @@ class TradeEngine:
         self.journal.record(trade_id, "EXIT_PLACED", order_id=order_id, reason=reason, txn=txn, quantity=quantity)
         self._replay_unmatched(order_id)
 
-    async def link_external_exit(self, trade_id: int, order: dict[str, Any]) -> None:
+    async def link_external_exit(self, trade_id: int, order: dict[str, Any], quantity: int | None = None) -> None:
         """Attach an order placed outside this app (e.g. a sell in Kite web) that closed part
         or all of a trade. Its real fill is applied, then the legs are resized or cancelled
-        exactly as after a leg fill (approved rules)."""
+        exactly as after a leg fill (approved rules). `quantity`: this trade's share of a
+        finished order that closed several trades (stored as its own row, see SPLIT_SEP)."""
+        if quantity is not None:
+            order = {**order, "order_id": f"{order['order_id']}{SPLIT_SEP}{trade_id}",
+                     "quantity": quantity, "filled_quantity": quantity}
         async with self._locks[trade_id]:
             if self._order(order["order_id"]) is not None:
                 return

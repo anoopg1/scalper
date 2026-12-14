@@ -2,6 +2,13 @@
 
 Decisions not specified in the original brief.
 
+## 1.2.2 — 2026-12-10: order gateway fixes
+
+- **IPv6 exits caught:** the IP check now uses `api64.ipify.org`. `api.kite.trade` has an IPv6 address too, so if the gateway server ever gains IPv6, orders could leave from an unregistered IPv6 address while an IPv4-only check still passed. Now that case shows the gateway as down. The current server has no IPv6, so nothing changed in practice.
+- **Tunnel death blocks orders at once:** orders are refused as soon as the SSH tunnel process has exited, instead of relying on the last check for up to 90 s. Those orders would have failed anyway; now the reason is clear.
+- **One outside order closing several trades:** on 2026-12-10 the Mac slept through the auto square-off, so Kite's own 15:25 square-off closed two app trades (1 + 35 ITC) with a single 36-share order. The app only matched an outside order to one trade no larger than it, so both trades stayed "open, unprotected" while the account was flat. A finished outside order now closes several trades, oldest first, each with its share of the fill. It is stored once per trade as `<order id>/<trade id>`, and charges are still requested with Kite's real order id. Outside exits are also linked after a failed or finished square-off, not only when no halt is in force.
+- **No false "DOWN" at startup:** right after starting ssh, the check retries for a few seconds while the tunnel connects, instead of reporting the gateway down and waiting 5 s.
+
 ## 1.2.1 — 2026-12-09: Linux verified
 
 - **Tested on Linux:** Debian 13, Python 3.12 in Docker. All tests pass. The launcher works from scratch: it creates the environment, installs packages, creates a DRY RUN `.env`, starts the app, and refuses cross-site requests.
